@@ -24,7 +24,7 @@ type templateCacheEntry struct {
 	// compiled template. It is created fresh per compile, so it is automatically
 	// reset when the template recompiles (its bytecode changes).
 	ifaceCache *gad.InterfaceSatCache
-	files      map[string]time.Time
+	files      map[string]fileStamp
 	// dirs are the directories the template depends on by their listing (a
 	// glob's, a SourceFiles module's), each with its signature when compiled
 	dirs       map[string]dirState
@@ -167,6 +167,9 @@ type Render struct {
 	// read-only result instead of calling Build() concurrently.
 	cachedStatic *gad.StaticBuiltins
 	builtinsOnce sync.Once
+	// sums are the sums of the files the templates read, by their time and
+	// size (stamp.go)
+	sums sums
 }
 
 // NewRender creates a Render with the given workDir. Non-empty paths are
@@ -267,8 +270,8 @@ func (r *Render) Render(out io.Writer, filePath string, globals gad.Dict) error 
 	}
 	if entry != nil {
 		lastTime = entry.compiledAt
-		changedFiles, newest := changedPaths(entry.files, base)
-		if changedDirs, dnewest := changedDirPaths(entry.dirs, base); len(changedDirs) > 0 {
+		changedFiles, newest := r.changedPaths(entry.files, base)
+		if changedDirs, dnewest := r.changedDirPaths(entry.dirs, base); len(changedDirs) > 0 {
 			changedFiles = append(changedFiles, changedDirs...)
 			if dnewest.After(newest) {
 				newest = dnewest
@@ -469,7 +472,7 @@ func (r *Render) compile(filePath string, src []byte, globalNames []string) (*te
 	}
 	bc = res.Bytecode
 
-	files := make(map[string]time.Time)
+	files := make(map[string]fileStamp)
 
 	// Track imported files — and the main template file. One read from the
 	// Fallback is tracked at no time: never changed, until a file of
@@ -477,15 +480,15 @@ func (r *Render) compile(filePath string, src []byte, globalNames []string) (*te
 	tr.files[filePath] = struct{}{}
 	for p := range tr.files {
 		if fi, err := os.Stat(p); err == nil {
-			files[p] = fi.ModTime()
+			files[p] = r.sums.of(p, fi)
 		} else if _, ok := importers.FallbackPath(r.Fallback, root, p); ok {
-			files[p] = time.Time{}
+			files[p] = fileStamp{fallback: true}
 		}
 	}
 
 	dirs := make(map[string]dirState, len(tr.dirs))
 	for d, depth := range tr.dirs {
-		sig, _ := dirSignature(d, depth)
+		sig, _ := r.dirSignature(d, depth)
 		dirs[d] = dirState{depth: depth, sig: sig}
 	}
 
@@ -498,26 +501,30 @@ func (r *Render) compile(filePath string, src []byte, globalNames []string) (*te
 	}, nil
 }
 
-// changedPaths lists the tracked files that no longer match the recorded
-// modification times, and reports the newest of their current mtimes. That time
-// is what the recompile delay is measured against: it says when the editing
-// stopped, which a request arriving later should not have to wait out again.
-func changedPaths(files map[string]time.Time, base string) (out []string, newest time.Time) {
-	for p, mod := range files {
+// changedPaths lists the tracked files that are no longer as compiled — a
+// file whose time changed and whose content did not is (sums.same: its
+// stamp given the new time) —, and reports the newest of their current
+// mtimes. That time is what the recompile delay is measured against: it
+// says when the editing stopped, which a request arriving later should not
+// have to wait out again.
+func (r *Render) changedPaths(files map[string]fileStamp, base string) (out []string, newest time.Time) {
+	for p, st := range files {
 		fi, err := os.Stat(p)
-		if mod.IsZero() && err != nil {
+		if st.fallback && err != nil {
 			// the Fallback's, still not overridden
 			continue
 		}
-		if err != nil || !fi.ModTime().Equal(mod) {
-			rel, err := filepath.Rel(base, p)
-			if err != nil {
-				rel = p
-			}
-			out = append(out, filepath.ToSlash(rel))
-			if err == nil && fi != nil && fi.ModTime().After(newest) {
-				newest = fi.ModTime()
-			}
+		if err == nil && !st.fallback && r.sums.same(p, fi, &st) {
+			files[p] = st
+			continue
+		}
+		rel, rerr := filepath.Rel(base, p)
+		if rerr != nil {
+			rel = p
+		}
+		out = append(out, filepath.ToSlash(rel))
+		if err == nil && fi.ModTime().After(newest) {
+			newest = fi.ModTime()
 		}
 	}
 	return out, newest
@@ -531,16 +538,18 @@ type dirState struct {
 }
 
 // dirSignature is the listing of dir down to depth (-1: all of it) — each
-// entry's path, size and modification time —, and the newest of those times
-// (dir's own among them). A missing dir is the empty signature: one created
-// later differs; a file there is its own size and time.
-func dirSignature(dir string, depth int) (string, time.Time) {
+// entry's path; a file's size and the sum of its content (sums: read again
+// only when its time or size changes), a link's target —, and the newest of
+// the times (dir's own among them). A missing dir is the empty signature:
+// one created later differs; a file there is its own size and sum.
+func (r *Render) dirSignature(dir string, depth int) (string, time.Time) {
 	fi, err := os.Stat(dir)
 	if err != nil {
 		return "", time.Time{}
 	}
 	if !fi.IsDir() {
-		return fmt.Sprintf("\x00file\x00%d\x00%d", fi.Size(), fi.ModTime().UnixNano()), fi.ModTime()
+		st := r.sums.of(dir, fi)
+		return fmt.Sprintf("\x00file\x00%d\x00%x", st.size, st.sum), fi.ModTime()
 	}
 	var (
 		sb     strings.Builder
@@ -551,7 +560,8 @@ func dirSignature(dir string, depth int) (string, time.Time) {
 			return nil
 		}
 		rel, _ := filepath.Rel(dir, p)
-		if d.IsDir() && depth >= 0 && strings.Count(filepath.ToSlash(rel), "/")+1 >= depth {
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() && depth >= 0 && strings.Count(rel, "/")+1 >= depth {
 			return filepath.SkipDir
 		}
 		info, err := d.Info()
@@ -561,7 +571,16 @@ func dirSignature(dir string, depth int) (string, time.Time) {
 		if info.ModTime().After(newest) {
 			newest = info.ModTime()
 		}
-		fmt.Fprintf(&sb, "%s\x00%d\x00%d\n", filepath.ToSlash(rel), info.Size(), info.ModTime().UnixNano())
+		switch {
+		case d.IsDir():
+			fmt.Fprintf(&sb, "%s/\n", rel)
+		case d.Type()&fs.ModeSymlink != 0:
+			target, _ := os.Readlink(p)
+			fmt.Fprintf(&sb, "%s\x00->%s\n", rel, target)
+		default:
+			st := r.sums.of(p, info)
+			fmt.Fprintf(&sb, "%s\x00%d\x00%x\n", rel, st.size, st.sum)
+		}
 		return nil
 	})
 	return sb.String(), newest
@@ -569,9 +588,9 @@ func dirSignature(dir string, depth int) (string, time.Time) {
 
 // changedDirPaths lists the directories whose listing is no longer the one
 // recorded, and the newest time in them (changedPaths' delay anchor).
-func changedDirPaths(dirs map[string]dirState, base string) (out []string, newest time.Time) {
+func (r *Render) changedDirPaths(dirs map[string]dirState, base string) (out []string, newest time.Time) {
 	for d, st := range dirs {
-		sig, n := dirSignature(d, st.depth)
+		sig, n := r.dirSignature(d, st.depth)
 		if sig == st.sig {
 			continue
 		}

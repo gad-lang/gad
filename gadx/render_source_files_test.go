@@ -95,9 +95,9 @@ func TestRenderRecompilesOnSourceFilesDirChange(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(other, "sub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	before, _ := dirSignature(other, -1)
+	before, _ := r.dirSignature(other, -1)
 	writeFileWithMtime(t, filepath.Join(other, "sub", "c.gad"), `4`, time.Now())
-	if after, _ := dirSignature(other, -1); after == before {
+	if after, _ := r.dirSignature(other, -1); after == before {
 		t.Fatal("a file in a directory below: the signature did not change")
 	}
 }

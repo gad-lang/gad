@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -281,10 +282,11 @@ func TestRenderFileChangeDetectsImportedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Modify the imported component's mtime.
+	// Modify the imported component (its content: a time alone does not
+	// recompile, TestRenderSameContentNewTime).
 	// A save's own mtime: the debounce is measured from it (see
 	// TestRenderRecompilesOnFileChange).
-	writeFileWithMtime(t, compPath, ``, time.Now())
+	writeFileWithMtime(t, compPath, "\n", time.Now())
 
 	// First post-change render — stamps changedAt, no recompile yet.
 	if _, err := renderString(r, tplPath, gad.Dict{}); err != nil {
@@ -720,5 +722,51 @@ func TestRenderInterfaceCacheReused(t *testing.T) {
 	}
 	if entry2.ifaceCache == entry1.ifaceCache {
 		t.Fatal("recompile should reset the interface cache")
+	}
+}
+
+// A file whose time changed and whose content did not — every file of a
+// release of a site swapped in, its time the commit's — does not recompile
+// the template; one whose content changed, its size the same, does.
+func TestRenderSameContentNewTime(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	compPath := filepath.Join(dir, "comps.gadx")
+	tplPath := filepath.Join(dir, "page.gadx")
+	tplSrc := `@import "comps.gadx"
+@main
+    p Hello`
+	writeFileWithMtime(t, compPath, "\n", base)
+	writeFileWithMtime(t, tplPath, tplSrc, base)
+
+	var compiles atomic.Int32
+	r := newTestRender(t, dir)
+	r.TemplateDelay = 10 * time.Millisecond
+	r.OnRender(func(bool, string, []string, time.Time, error) { compiles.Add(1) })
+	if _, err := renderString(r, tplPath, gad.Dict{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// the same contents, another time (past the delay)
+	later := base.Add(time.Hour)
+	writeFileWithMtime(t, compPath, "\n", later)
+	writeFileWithMtime(t, tplPath, tplSrc, later)
+	for range 2 {
+		if _, err := renderString(r, tplPath, gad.Dict{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := compiles.Load(); n != 1 {
+		t.Fatalf("the same contents recompiled: %d compiles", n)
+	}
+
+	// another content, the same size
+	writeFileWithMtime(t, tplPath, strings.Replace(tplSrc, "Hello", "Howdy", 1), later.Add(time.Hour))
+	out, err := renderString(r, tplPath, gad.Dict{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := compiles.Load(); n != 2 || !strings.Contains(out, "Howdy") {
+		t.Fatalf("a content changed: %d compiles, %q", n, out)
 	}
 }
