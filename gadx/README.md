@@ -114,6 +114,7 @@ struct, which handles this for you.
 - [Template Syntax](docs/syntax.md)
 - [Components And Slots](docs/components-and-slots.md)
 - [Embedding In Go](docs/embedding.md)
+- [The Files A Template Reads](docs/roots.md)
 - [API Reference](docs/api.md)
 - [Examples Cookbook](docs/examples.md)
 - [CMS Example](docs/cms-example.md)

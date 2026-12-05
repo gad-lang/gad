@@ -151,6 +151,20 @@ type Render struct {
 	// any field. StdOut and Globals are set by Render and normally left as-is.
 	RunOptsFunc func(opts *gad.RunOpts)
 
+	// Roots are the only files the templates read (gad-lang/gad#30): the
+	// rendered file, every module they import, file they include or embed,
+	// and what gad.parseFile reads — an absolute path elsewhere, "../" above
+	// them, a symbolic link out of them refused. Nil: the template tree
+	// (workDir, or the rendered file's directory) and its Fallback, as two
+	// layers of the same directory. A template reads other files only
+	// through what the application gives it (a FileSystem in its globals:
+	// NewFileSystem).
+	Roots *importers.FileSystem
+
+	// Unsafe, when true, reads as before the roots: any file a template
+	// names, wherever it is. Never for templates its users write.
+	Unsafe bool
+
 	// AttrHandler, when set, is given each attribute of every tag the
 	// render writes, and says the value written (see AttrHandler): to make
 	// the URIs of the static files versioned, say, with no template changed.
@@ -167,6 +181,9 @@ type Render struct {
 	// read-only result instead of calling Build() concurrently.
 	cachedStatic *gad.StaticBuiltins
 	builtinsOnce sync.Once
+	// roots are the Roots made of each template tree (Roots nil), by its
+	// directory
+	roots map[string]*importers.FileSystem
 	// sums are the sums of the files the templates read, by their time and
 	// size (stamp.go)
 	sums sums
@@ -235,7 +252,24 @@ func (r *Render) HandlerFunc(filePath string, model func(*http.Request) (gad.Dic
 // bytecode, and executes it with the keys of globals available as global
 // variables, writing the output to out.
 func (r *Render) Render(out io.Writer, filePath string, globals gad.Dict) error {
-	src, _, err := importers.ReadFallback(r.Fallback, r.workDir, filePath)
+	tree := r.workDir
+	if tree == "" {
+		tree = filepath.Dir(filePath)
+	}
+	roots, err := r.rootsOf(tree)
+	if err != nil {
+		return err
+	}
+	var src []byte
+	if roots != nil {
+		abs, aerr := filepath.Abs(filePath)
+		if aerr != nil {
+			return aerr
+		}
+		src, err = roots.ReadAbs(abs)
+	} else {
+		src, _, err = importers.ReadFallback(r.Fallback, r.workDir, filePath)
+	}
 	if err != nil {
 		return fmt.Errorf("read %s: %w", filePath, err)
 	}
@@ -339,6 +373,15 @@ func (r *Render) Render(out io.Writer, filePath string, globals gad.Dict) error 
 		Globals: gad.Dict(globals),
 		Flags:   gad.RunFlagSkipReceiverTypeCheck,
 	}
+	if roots != nil {
+		// gad.parseFile: the roots alone (a relative path from the tree)
+		runOpts.ReadFile = func(p string) ([]byte, error) {
+			if !filepath.IsAbs(p) {
+				p = filepath.Join(tree, p)
+			}
+			return roots.ReadAbs(p)
+		}
+	}
 	if r.RunOptsFunc != nil {
 		r.RunOptsFunc(runOpts)
 	}
@@ -395,9 +438,19 @@ func (r *Render) compile(filePath string, src []byte, globalNames []string) (*te
 		workDir = root
 	}
 
+	roots, err := r.rootsOf(root)
+	if err != nil {
+		return nil, err
+	}
+	var onRead func(string, []byte)
+	if roots != nil {
+		onRead = func(p string, _ []byte) { tr.files[p] = struct{}{} }
+	}
 	mm := gad.NewModuleMap().SetExtImporter(&importers.FileImporter{
 		WorkDir: workDir,
 		Root:    root,
+		Roots:   roots,
+		OnRead:  onRead,
 		// A name without an extension resolves in the entry's dialect order
 		// (.gadx first from a .gadx entry).
 		SourceKind:    gad.SourceKindForExt(filePath),
@@ -439,7 +492,7 @@ func (r *Render) compile(filePath string, src []byte, globalNames []string) (*te
 	opts := gad.CompileOptions{CompilerOptions: gad.CompilerOptions{
 		ModuleFile:  filePath,
 		ModuleMap:   mm,
-		EmbededdMap: gad.NewEmbedMap().SetExtImporter(&importers.EmbeddedFileImporter{WorkDirs: []string{root}}),
+		EmbededdMap: gad.NewEmbedMap().SetExtImporter(&importers.EmbeddedFileImporter{WorkDirs: []string{root}, Roots: roots}),
 	}}
 	// A .gadx ModuleFile compiles through gad's native Gadx front-end; a plain
 	// .gad entry compiles as ordinary Gad. The dialect is chosen by extension.
@@ -461,10 +514,7 @@ func (r *Render) compile(filePath string, src []byte, globalNames []string) (*te
 		return nil, err
 	}
 
-	var (
-		bc  *gad.Bytecode
-		err error
-	)
+	var bc *gad.Bytecode
 
 	res, err := gad.Compile(st, src, opts)
 	if err != nil {
@@ -604,4 +654,38 @@ func (r *Render) changedDirPaths(dirs map[string]dirState, base string) (out []s
 		}
 	}
 	return out, newest
+}
+
+// rootsOf are the roots of the template tree of the directory dir: the
+// Render's Roots, else its tree and its Fallback (made once); nil when
+// Unsafe.
+func (r *Render) rootsOf(dir string) (*importers.FileSystem, error) {
+	if r.Unsafe {
+		return nil, nil
+	}
+	if r.Roots != nil {
+		return r.Roots, nil
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if f := r.roots[abs]; f != nil {
+		return f, nil
+	}
+	layers := []importers.Layer{{Name: "templates", Dir: abs}}
+	if r.Fallback != nil {
+		layers = append(layers, importers.Layer{Name: "fallback", Dir: abs, FS: r.Fallback})
+	}
+	f, err := importers.NewFileSystem(layers...)
+	if err != nil {
+		return nil, err
+	}
+	if r.roots == nil {
+		r.roots = map[string]*importers.FileSystem{}
+	}
+	r.roots[abs] = f
+	return f, nil
 }
