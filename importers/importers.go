@@ -85,6 +85,17 @@ type FileImporter struct {
 	// taken from it, compiles the module again — a glob depends on the
 	// listing, not only on the files it read.
 	OnGlob func(dir string, depth int)
+	// Roots, when set, are the only files it reads (gad-lang/gad#30): a name
+	// resolves in their layers — an absolute one only when a layer holds it,
+	// "../" never above them, a symbolic link never out of a directory —, and
+	// every file (a module, a match of a glob) is read through them. Root,
+	// Fallback and FileReader are not used then (the Fallback is a layer of
+	// the Roots; OnRead tells what was read), nor is WriteBytecode (nothing is
+	// written into the roots).
+	Roots *FileSystem
+	// OnRead, with Roots, is told each file read (its absolute path, its
+	// bytes): what a program that caches the compiled module watches.
+	OnRead func(path string, data []byte)
 	name   string
 }
 
@@ -127,6 +138,9 @@ func (m *FileImporter) Get(name string) gad.ExtImporter {
 func (m *FileImporter) Name() (string, error) {
 	if m.name == "" {
 		return "", nil
+	}
+	if m.Roots != nil {
+		return m.rootsName()
 	}
 	if m.NameResolver != nil {
 		exts := gad.SourceExtensionsFor(m.SourceKind)
@@ -178,6 +192,37 @@ func (m *FileImporter) Name() (string, error) {
 	return pth, nil
 }
 
+// rootsName is Name in the Roots: the name resolved in their layers (a
+// plain one in each directory of them, a "./" one from the importing
+// module's), its extension found as ever; ErrOutsideRoots when it is in none
+// of them.
+func (m *FileImporter) rootsName() (string, error) {
+	exts := gad.SourceExtensionsFor(m.SourceKind)
+	exists := func(p string) bool {
+		if m.isFile(p) {
+			return true
+		}
+		if filepath.Ext(p) != "" {
+			return false
+		}
+		for _, ext := range append([]string{BytecodeExt}, exts...) {
+			if m.isFile(p + ext) {
+				return true
+			}
+		}
+		return false
+	}
+	pth, err := m.Roots.Resolve(m.WorkDir, m.name, exists)
+	if err != nil {
+		return "", fmt.Errorf("%w: %s", ErrOutsideRoots, m.name)
+	}
+	pth = m.withSourceExt(pth, exts)
+	if !m.Roots.Contains(pth) {
+		return "", fmt.Errorf("%w: %s", ErrOutsideRoots, m.name)
+	}
+	return pth, nil
+}
+
 // BytecodeExt is the extension of a module already compiled — its bytecode
 // encoded (encoder.CompileModule) —: imported, it is linked, not compiled
 // again. A path written without an extension finds it first, before the
@@ -209,20 +254,33 @@ func (m *FileImporter) withSourceExt(p string, exts []string) string {
 // sourceNewer says a source of p (p+ext, on disk) was changed after its
 // compiled module (p+BytecodeExt): the compiled one is old, not taken.
 func (m *FileImporter) sourceNewer(p string, exts []string) bool {
-	bst, err := os.Stat(p + BytecodeExt)
+	bst, err := m.stat(p + BytecodeExt)
 	if err != nil {
 		return false
 	}
 	for _, ext := range exts {
-		if st, err := os.Stat(p + ext); err == nil && st.ModTime().After(bst.ModTime()) {
+		if st, err := m.stat(p + ext); err == nil && st.ModTime().After(bst.ModTime()) {
 			return true
 		}
 	}
 	return false
 }
 
-// isFile says p is a file on disk or, missing there, in the Fallback.
+// stat is the file p: of the Roots, when it has them, else on disk.
+func (m *FileImporter) stat(p string) (fs.FileInfo, error) {
+	if m.Roots != nil {
+		return m.Roots.StatAbs(p)
+	}
+	return os.Stat(p)
+}
+
+// isFile says p is a file on disk or, missing there, in the Fallback — of
+// the Roots, when it has them.
 func (m *FileImporter) isFile(p string) bool {
+	if m.Roots != nil {
+		st, err := m.Roots.StatAbs(p)
+		return err == nil && !st.IsDir()
+	}
 	if st, err := os.Stat(p); err == nil {
 		return !st.IsDir()
 	}
@@ -304,13 +362,19 @@ func (m *FileImporter) Glob() ([]gad.GlobMatch, error) {
 		if isRelative(pattern) || m.Root == "" {
 			dir = m.WorkDir
 		}
+		if m.Roots != nil && !isRelative(pattern) {
+			// a plain pattern: from the first directory of the Roots
+			if ds := m.Roots.Dirs(); len(ds) > 0 {
+				dir = ds[0]
+			}
+		}
 		baseDir = filepath.Join(dir, baseDir)
 	}
 	baseDir, err := filepath.Abs(baseDir)
 	if err != nil {
 		return nil, err
 	}
-	if root := m.root(); root != "" && !filepath.IsAbs(m.name) {
+	if root := m.root(); root != "" && !filepath.IsAbs(m.name) && m.Roots == nil {
 		absRoot, err := filepath.Abs(root)
 		if err == nil {
 			rel, err := filepath.Rel(absRoot, baseDir)
@@ -318,6 +382,10 @@ func (m *FileImporter) Glob() ([]gad.GlobMatch, error) {
 				return nil, fmt.Errorf("%w: %s", ErrImportOutsideRoot, m.name)
 			}
 		}
+	}
+
+	if m.Roots != nil && !m.Roots.Contains(baseDir) {
+		return nil, fmt.Errorf("%w: %s", ErrOutsideRoots, m.name)
 	}
 
 	if m.OnGlob != nil {
@@ -371,6 +439,18 @@ func (m *FileImporter) Glob() ([]gad.GlobMatch, error) {
 		}
 		return nil
 	}
+	if m.Roots != nil {
+		// the layers of the Roots, together (an entry of the first that has
+		// its path)
+		onDisk = false
+		if st, serr := m.Roots.StatAbs(baseDir); serr == nil && st.IsDir() {
+			if err = m.Roots.WalkAbs(baseDir, func(p, rel string, d fs.DirEntry) error {
+				return visit(p, rel, d)
+			}); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if onDisk {
 		err = filepath.WalkDir(baseDir, func(p string, d fs.DirEntry, werr error) error {
 			if werr != nil {
@@ -388,7 +468,7 @@ func (m *FileImporter) Glob() ([]gad.GlobMatch, error) {
 			return nil, err
 		}
 	}
-	if fbase, ok := m.fallbackPath(baseDir); ok {
+	if fbase, ok := m.fallbackPath(baseDir); ok && m.Roots == nil {
 		if st, serr := fs.Stat(m.Fallback, fbase); serr == nil && st.IsDir() {
 			err = fs.WalkDir(m.Fallback, fbase, func(p string, d fs.DirEntry, werr error) error {
 				if werr != nil {
@@ -436,7 +516,16 @@ func (m *FileImporter) Import(ctx context.Context, module *gad.ModuleSpec) (data
 	}
 
 	var src []byte
-	if m.FileReader == nil {
+	if m.Roots != nil {
+		// the Roots alone
+		if src, err = m.Roots.ReadAbs(module.Name); err != nil {
+			return
+		}
+		uri = "file:" + filepath.ToSlash(module.Name)
+		if m.OnRead != nil {
+			m.OnRead(module.Name, src)
+		}
+	} else if m.FileReader == nil {
 		// Gad addresses modules with forward slashes; normalise so uris are
 		// consistent across OSes (Windows filepath.Join yields backslashes).
 		if src, uri, err = ReadFallback(m.Fallback, m.root(), module.Name); err != nil {
@@ -465,7 +554,7 @@ func (m *FileImporter) Import(ctx context.Context, module *gad.ModuleSpec) (data
 	}
 
 	kind := gad.SourceKindForExt(module.Name)
-	if m.WriteBytecode {
+	if m.WriteBytecode && m.Roots == nil {
 		if bc := m.writeBytecode(module, src, kind); bc != nil {
 			return bc, uri, nil
 		}
@@ -511,6 +600,8 @@ func (m *FileImporter) Fork(moduleName string) gad.ExtImporter {
 		WriteBytecode: m.WriteBytecode,
 		ModuleMap:     m.ModuleMap,
 		Builtins:      m.Builtins,
+		Roots:         m.Roots,
+		OnRead:        m.OnRead,
 	}
 }
 

@@ -1,10 +1,14 @@
 package importers
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -31,7 +35,12 @@ type EmbeddedFileImporter struct {
 	NameResolver func(dirs []string, name string) (relPath, absPath string, err error)
 	WorkDirs     []string
 	AbsDisabled  bool
-	name         string
+	// Roots, when set, are the only files it reads (gad-lang/gad#30): the
+	// name — and the config of the embed — resolve in their layers, every
+	// file is read through them (later too: its reader); WorkDirs,
+	// AbsDisabled and NameResolver are not used then.
+	Roots *FileSystem
+	name  string
 }
 
 // Get impelements gad.ExtImporter and returns itself if name is not empty.
@@ -49,6 +58,20 @@ func (i *EmbeddedFileImporter) Paths() (name, absPath string, err error) {
 		return
 	}
 
+	if i.Roots != nil {
+		abs, rerr := i.Roots.Resolve("", i.name, func(p string) bool {
+			_, err := i.Roots.StatAbs(p)
+			return err == nil
+		})
+		if rerr != nil {
+			return "", "", rerr
+		}
+		if _, err = i.Roots.StatAbs(abs); err != nil {
+			// not there: the compiler tries the sources of the embed
+			return "", "", os.ErrNotExist
+		}
+		return filepath.ToSlash(path.Clean(i.name)), abs, nil
+	}
 	if i.NameResolver != nil {
 		return i.NameResolver(i.WorkDirs, i.name)
 	}
@@ -79,6 +102,9 @@ func (i *EmbeddedFileImporter) Import(ctx context.Context, name string, absPath 
 	}
 
 	e = &gad.Embedded{Name: name}
+	if i.Roots != nil {
+		return e, i.importRoots(e, name, absPath, opts)
+	}
 
 	var (
 		s           os.FileInfo
@@ -254,4 +280,136 @@ func (i *EmbeddedFileImporter) Import(ctx context.Context, name string, absPath 
 		e.ReaderFactory = &gad.EmbeddedOsFileReaderFactory{}
 	}
 	return
+}
+
+// rootsReader reads an embedded file through the Roots it was found in:
+// never out of them, later as when it was found.
+type rootsReader struct{ roots *FileSystem }
+
+func (r rootsReader) Reader(e *gad.Embedded) (io.ReadSeeker, error) {
+	f, err := r.roots.OpenAbs(e.AbsPath)
+	if err != nil {
+		return nil, err
+	}
+	if rs, ok := f.(io.ReadSeeker); ok {
+		return rs, nil
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, err
+	}
+	return bytes.NewReader(data), nil
+}
+
+// importRoots is Import in the Roots: the file or directory of absPath —
+// none (the name not found as it is), the name below each of the sources of
+// the embed (opts.Sources; "." when none) —, a directory walked through the
+// layers together, each file read through them.
+func (i *EmbeddedFileImporter) importRoots(e *gad.Embedded, name, absPath string, opts *gad.EmbeddedImportOptions) error {
+	sources := opts.Sources
+	if len(sources) == 0 {
+		sources = []string{"."}
+	}
+	var candidates []string
+	switch {
+	case absPath != "":
+		candidates = []string{absPath}
+	case opts.Tree && len(sources) > 1:
+		// a tree of the sources together: each source's directory
+		for _, src := range sources {
+			if abs, err := i.Roots.Resolve("", src, nil); err == nil {
+				candidates = append(candidates, abs)
+			}
+		}
+	default:
+		for _, src := range sources {
+			if abs, err := i.Roots.Resolve("", path.Join(filepath.ToSlash(src), name), nil); err == nil {
+				candidates = append(candidates, abs)
+			}
+		}
+	}
+	reader := rootsReader{i.Roots}
+	add := func(root, abs string, info fs.FileInfo) {
+		rel, _ := filepath.Rel(root, abs)
+		parts := strings.Split(filepath.ToSlash(rel), "/")
+		dir := e
+		for len(parts) > 1 {
+			p := parts[0]
+			sub, ok := dir.Entries[p]
+			if !ok {
+				sub = &gad.Embedded{Parent: dir, Name: p, Entries: map[string]*gad.Embedded{}}
+				if dir.Entries == nil {
+					dir.Entries = map[string]*gad.Embedded{}
+				}
+				dir.Entries[p] = sub
+			}
+			dir = sub
+			parts = parts[1:]
+		}
+		if dir.Entries == nil {
+			dir.Entries = map[string]*gad.Embedded{}
+		}
+		dir.Entries[parts[0]] = &gad.Embedded{Name: parts[0], ModTime: info.ModTime(), Mode: info.Mode(),
+			ReaderFactory: reader, Parent: dir, AbsPath: abs}
+	}
+	found := false
+	for _, c := range candidates {
+		st, err := i.Roots.StatAbs(c)
+		if err != nil {
+			if errors.Is(err, ErrOutsideRoots) {
+				return err
+			}
+			continue
+		}
+		found = true
+		if !st.IsDir() {
+			e.AbsPath, e.Mode, e.ModTime, e.ReaderFactory = c, st.Mode(), st.ModTime(), reader
+			return nil
+		}
+		if e.AbsPath == "" {
+			e.AbsPath = c
+		}
+		if err = i.Roots.WalkAbs(c, func(p, rel string, d fs.DirEntry) error {
+			if d.IsDir() || !matchFilePath(opts, rel) {
+				return nil
+			}
+			info, ierr := d.Info()
+			if ierr != nil {
+				return ierr
+			}
+			add(c, p, info)
+			return nil
+		}); err != nil {
+			return err
+		}
+		if !opts.Tree || len(sources) <= 1 {
+			break
+		}
+	}
+	if !found {
+		return os.ErrNotExist
+	}
+	return nil
+}
+
+// ReadEmbedConfig reads the config file of an embed (its yaml: sources,
+// includes…) — relative to the embedded path's directory — through the
+// Roots (gad.EmbeddedConfigReader): none, from disk as ever.
+func (i *EmbeddedFileImporter) ReadEmbedConfig(configFile, absPath string) ([]byte, error) {
+	pth := configFile
+	if !filepath.IsAbs(pth) && absPath != "" && filepath.IsAbs(absPath) {
+		pth = filepath.Join(filepath.Dir(absPath), configFile)
+	}
+	if i.Roots == nil {
+		return os.ReadFile(pth)
+	}
+	if !filepath.IsAbs(pth) {
+		abs, err := i.Roots.Resolve("", pth, nil)
+		if err != nil {
+			return nil, err
+		}
+		pth = abs
+	}
+	return i.Roots.ReadAbs(pth)
 }

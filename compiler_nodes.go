@@ -4519,7 +4519,7 @@ func (c *Compiler) compileEmbedExpr(nd *node.EmbedExpr) (err error) {
 		}
 
 		if configFile := nd.ConfigFile(); configFile != "" {
-			if err = c.applyEmbedConfig(configFile, absPath, opts); err != nil {
+			if err = c.applyEmbedConfig(importer, configFile, absPath, opts); err != nil {
 				return c.error(nd, err)
 			}
 		}
@@ -4544,18 +4544,33 @@ type embedConfig struct {
 	Tree       bool     `yaml:"tree"`
 }
 
-func (c *Compiler) applyEmbedConfig(configFile, absPath string, opts *EmbeddedImportOptions) error {
-	var pth string
-	if filepath.IsAbs(configFile) {
-		pth = configFile
-	} else if absPath != "" && filepath.IsAbs(absPath) {
-		pth = filepath.Join(filepath.Dir(absPath), configFile)
+// EmbeddedConfigReader is an importer of embeds that reads the config file
+// of an embed itself (its roots: gad-lang/gad#30) — configFile relative to
+// the directory of absPath —, not from disk as it is.
+type EmbeddedConfigReader interface {
+	ReadEmbedConfig(configFile, absPath string) ([]byte, error)
+}
+
+func (c *Compiler) applyEmbedConfig(importer any, configFile, absPath string, opts *EmbeddedImportOptions) error {
+	var data []byte
+	if r, ok := importer.(EmbeddedConfigReader); ok {
+		var err error
+		if data, err = r.ReadEmbedConfig(configFile, absPath); err != nil {
+			return err
+		}
 	} else {
-		pth = configFile
-	}
-	data, err := os.ReadFile(pth)
-	if err != nil {
-		return err
+		var pth string
+		if filepath.IsAbs(configFile) {
+			pth = configFile
+		} else if absPath != "" && filepath.IsAbs(absPath) {
+			pth = filepath.Join(filepath.Dir(absPath), configFile)
+		} else {
+			pth = configFile
+		}
+		var err error
+		if data, err = os.ReadFile(pth); err != nil {
+			return err
+		}
 	}
 
 	var cfg embedConfig
