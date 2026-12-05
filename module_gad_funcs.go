@@ -254,8 +254,9 @@ func evalStmts(vm *VM, stmts node.Stmts) (Object, error) {
 		return nil, err
 	}
 	ev := &Eval{
-		VM:      NewVM(vm.Builtins, nil).SetRecover(true),
-		RunOpts: &RunOpts{StdOut: vm.StdOut, StdErr: vm.StdErr},
+		VM: NewVM(vm.Builtins, nil).SetRecover(true),
+		// the files read as the run reads them (its roots)
+		RunOpts: &RunOpts{StdOut: vm.StdOut, StdErr: vm.StdErr, ReadFile: vm.readFile},
 	}
 	return ev.Run(context.Background(), res.Bytecode)
 }

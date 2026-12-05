@@ -177,6 +177,9 @@ func (vm *VM) Fork(cf *CompiledFunction, usePool bool) (child *VM) {
 	child = vm.pool.acquire(cf, usePool)
 	child.Builtins = vm.Builtins
 	child.runFlags = vm.runFlags
+	// the files the run reads (RunOpts.ReadFile: its roots), in a function,
+	// a component, a goroutine of it too — never the disk instead
+	child.readFile = vm.readFile
 	return child
 }
 
@@ -319,6 +322,11 @@ func (vm *VM) init(opts *RunOpts) error {
 
 	vm.runFlags = opts.Flags
 	vm.readFile = opts.ReadFile
+	if vm.readFile == nil && vm.pool.root != nil && vm.pool.root != vm {
+		// a VM of a run (a function invoked, a goroutine): the run's files
+		// (its roots), never the disk instead
+		vm.readFile = vm.pool.root.readFile
+	}
 
 	if opts.StdIn != nil {
 		if s, _ := opts.StdIn.(*StackReader); s != nil {

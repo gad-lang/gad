@@ -125,7 +125,7 @@ func (inv *Invoker) Invoke(args Args, namedArgs *NamedArgs) (Object, error) {
 		}
 		child := inv.child
 		ret, err := inv.runWatched(func() (Object, error) {
-			return child.RunOpts(&RunOpts{Globals: inv.vm.globals, Args: args, NamedArgs: namedArgs})
+			return child.RunOpts(&RunOpts{Globals: inv.vm.globals, Args: args, NamedArgs: namedArgs, ReadFile: inv.vm.readFile})
 		})
 		if err != nil {
 			// the Go calls that ran the function are in its trace
@@ -230,7 +230,7 @@ do:
 			}
 		}
 
-		if err := inv.child.init(&RunOpts{Globals: inv.vm.globals, Args: args, NamedArgs: namedArgs}); err != nil {
+		if err := inv.child.init(&RunOpts{Globals: inv.vm.globals, Args: args, NamedArgs: namedArgs, ReadFile: inv.vm.readFile}); err != nil {
 			return nil, err
 		}
 

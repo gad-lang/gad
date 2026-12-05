@@ -53,13 +53,18 @@ func TestRenderReadsOnlyItsRoots(t *testing.T) {
 	secret := strconv.Quote(filepath.Join(out, "secret.gad"))
 	for name, src := range map[string]string{
 		"parseFile": "@main\n    p {= len(gad.parseFile(" + secret + ").stmts)}",
-		"import":    "~ m := import(" + secret + ")\n@main\n    p ok",
-		"embed":     "~ e := embed(" + strconv.Quote(filepath.Join(out, "secret.txt")) + ")\n@main\n    p {= str(e.read())}",
+		// in a function (a VM forked), in gad.eval (a VM of its own)
+		"func":   "~ f := func(x) { return len(gad.parseFile(" + secret + ").stmts) }\n@main\n    p {= str(collect(map([1], f)))}",
+		"eval":   "@main\n    p {= gad.eval(" + strconv.Quote("len(gad.parseFile("+secret+").stmts)") + ")}",
+		"import": "~ m := import(" + secret + ")\n@main\n    p ok",
+		"embed":  "~ e := embed(" + strconv.Quote(filepath.Join(out, "secret.txt")) + ")\n@main\n    p {= str(e.read())}",
 	} {
 		r := NewRender(tpl)
 		got, err := renderRoots(t, r, tpl, src, gad.Dict{})
-		if err == nil || strings.Contains(got, "SECRET") || strings.Contains(err.Error(), "SECRET") {
-			t.Errorf("%s: not refused: %q %v", name, got, err)
+		// refused by the roots, not by anything else
+		if err == nil || strings.Contains(got, "SECRET") || strings.Contains(err.Error(), "SECRET") ||
+			!strings.Contains(err.Error(), importers.ErrOutsideRoots.Error()) {
+			t.Errorf("%s: not refused by the roots: %q %v", name, got, err)
 		}
 	}
 	r := NewRender(tpl)
