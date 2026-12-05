@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"os"
 	"strings"
 
 	"github.com/gad-lang/gad/parser"
@@ -233,7 +232,8 @@ func gadParseFile(call Call) (Object, error) {
 		return nil, err
 	}
 	pth := call.Args.GetOnly(0).ToString()
-	data, err := os.ReadFile(pth)
+	// as the run reads files: its roots (RunOpts.ReadFile), when it has them
+	data, err := call.VM.ReadFile(pth)
 	if err != nil {
 		return nil, err
 	}

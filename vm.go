@@ -53,10 +53,11 @@ type VM struct {
 	mu               sync.Mutex
 	err              error
 	noPanic          bool
-	running          bool         // true while the instruction loop is on the Go call stack
-	noValidateParams bool         // set by callCompiledInline to skip param-type validation for a pre-validated (safe-args) call
-	runFlags         RunFlags     // per-run options (RunOpts.Flags), e.g. RunFlagSkipReceiverTypeCheck
-	dbg              DebugStepper // non-nil only in debug mode; see vm_debug.go
+	running          bool                              // true while the instruction loop is on the Go call stack
+	noValidateParams bool                              // set by callCompiledInline to skip param-type validation for a pre-validated (safe-args) call
+	runFlags         RunFlags                          // per-run options (RunOpts.Flags), e.g. RunFlagSkipReceiverTypeCheck
+	readFile         func(path string) ([]byte, error) // RunOpts.ReadFile
+	dbg              DebugStepper                      // non-nil only in debug mode; see vm_debug.go
 
 	StdOut, StdErr *StackWriter
 	StdIn          *StackReader
@@ -317,6 +318,7 @@ func (vm *VM) init(opts *RunOpts) error {
 	vm.Setup(SetupOpts{})
 
 	vm.runFlags = opts.Flags
+	vm.readFile = opts.ReadFile
 
 	if opts.StdIn != nil {
 		if s, _ := opts.StdIn.(*StackReader); s != nil {
@@ -357,6 +359,15 @@ func (vm *VM) init(opts *RunOpts) error {
 	vm.resetState(opts.Args, opts.NamedArgs)
 
 	return nil
+}
+
+// ReadFile reads the file of path as the builtins read one (gad.parseFile):
+// through the run's ReadFile (RunOpts: its roots), else from disk.
+func (vm *VM) ReadFile(path string) ([]byte, error) {
+	if vm != nil && vm.readFile != nil {
+		return vm.readFile(path)
+	}
+	return os.ReadFile(path)
 }
 
 func (vm *VM) initEnv(env *Env) {

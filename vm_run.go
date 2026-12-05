@@ -48,6 +48,10 @@ type RunOpts struct {
 	Env *Env
 	// Flags are per-run VM options (see RunFlags).
 	Flags RunFlags
+	// ReadFile, when set, is how the builtins read a file (gad.parseFile):
+	// the program's roots (gad-lang/gad#30: importers.FileSystem), a file
+	// outside them refused. Nil: from disk as it is (a script of the CLI).
+	ReadFile func(path string) ([]byte, error)
 }
 
 // Run runs VM and executes the instructions until the OpReturn Opcode or Abort call.
