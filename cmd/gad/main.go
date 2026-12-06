@@ -141,7 +141,8 @@ func newREPL(ctx context.Context, stdout io.Writer) *repl {
 	}
 
 	eval := gad.NewEval(builtins, defaultSymbolTable(builtins.Builtins().NameSet), opts, &gad.RunOpts{
-		Globals: scriptGlobals,
+		Globals:  scriptGlobals,
+		ReadFile: rootsReadFile(".", &sourcePath),
 	})
 
 	eval.VM.Builtins = builtins
@@ -562,6 +563,17 @@ func DefaultModuleMapFor(workdir string, sourceType gad.SourceKind, sourcePath *
 	mb.Safe = safe
 	mb.Disabled = disabledModules
 	mm := mb.Build()
+	if roots := cliRoots(workdir, sourcePath); roots != nil {
+		// the roots alone: the script's directory and GADPATH (gad-lang/gad#30)
+		return mm.SetExtImporter(&importers.FileImporter{
+			WorkDir:    workdir,
+			SourceKind: sourceType,
+			Roots:      roots,
+			// a module's shebang (#!) a comment, as ShebangReadFile makes it
+			OnRead:    func(_ string, data []byte) { importers.Shebang2Slashes(data) },
+			ModuleMap: mm,
+		})
+	}
 	return mm.SetExtImporter(&importers.FileImporter{
 		WorkDir:       workdir,
 		SourceKind:    sourceType,
@@ -581,7 +593,58 @@ func DefaultEmbedMap(workdir string) *gad.EmbeddedMap {
 	return gad.NewEmbedMap().
 		SetExtImporter(&importers.EmbeddedFileImporter{
 			WorkDirs: []string{workdir},
+			Roots:    cliRoots(workdir, &sourcePath),
 		})
+}
+
+// unsafePaths: a script reads any file it names (--unsafe-paths), not its
+// roots alone.
+var unsafePaths bool
+
+// cliRoots are the roots of a script of workdir (gad-lang/gad#30): its
+// directory, then each directory of GADPATH (sourcePath) — the only files
+// its imports, includes, embeds and gad.parseFile read. Nil — any file, as
+// before — with --unsafe-paths, or --write-bytecode (it writes beside the
+// sources: a trusted workflow of development).
+func cliRoots(workdir string, sourcePath *importers.PathList) *importers.FileSystem {
+	if unsafePaths || writeBytecode {
+		return nil
+	}
+	if workdir == "" {
+		workdir = "."
+	}
+	layers := []importers.Layer{{Name: "script", Dir: workdir}}
+	if sourcePath != nil {
+		for i, d := range *sourcePath {
+			if d != "" {
+				layers = append(layers, importers.Layer{Name: fmt.Sprintf("GADPATH[%d]", i), Dir: d})
+			}
+		}
+	}
+	roots, err := importers.NewFileSystem(layers...)
+	if err != nil {
+		return nil
+	}
+	return roots
+}
+
+// rootsReadFile is the RunOpts.ReadFile of the roots of a script of workdir
+// (gad.parseFile: a relative path from workdir); nil when it reads any
+// file.
+func rootsReadFile(workdir string, sourcePath *importers.PathList) func(string) ([]byte, error) {
+	roots := cliRoots(workdir, sourcePath)
+	if roots == nil {
+		return nil
+	}
+	if abs, err := filepath.Abs(workdir); err == nil {
+		workdir = abs
+	}
+	return func(p string) ([]byte, error) {
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(workdir, p)
+		}
+		return roots.ReadAbs(p)
+	}
 }
 
 func humanFriendlySize(b uint64) string {
@@ -715,6 +778,8 @@ func registerRunFlags(flagset *flag.FlagSet) *runFlags {
 		`Comma separated units: -trace parser,optimizer,compiler`)
 	flagset.BoolVar(&noOptimizer, "no-optimizer", false, `Disable optimization`)
 	flagset.BoolVar(&safe, "safe", false, `Disable al external acess modules: "http", "os" and "filepath"`)
+	flagset.BoolVar(&unsafePaths, "unsafe-paths", false,
+		`Read any file the script names — an absolute path, "../" above the script's directory and GADPATH, a symbolic link out of them (by default the roots: those directories alone)`)
 	flagset.BoolVar(&writeBytecode, "write-bytecode", false,
 		`Compile each module imported from a .gad file on its own and write it beside it as .gadb (linked, not compiled again, while not older than the source)`)
 	flagset.BoolVar(&rf.module, "module", false, `if SCRIPT_FILE does not exists, check exists in GADPATH`)
@@ -905,6 +970,7 @@ func (s *Script) execute() error {
 			Args:      gad.Args{args},
 			NamedArgs: gad.NewNamedArgs(gad.MustConvertToKeyValueArray(nil, namedArgs)),
 			Env:       s.env,
+			ReadFile:  rootsReadFile(s.workdir, s.sourcePath),
 		})
 	}()
 

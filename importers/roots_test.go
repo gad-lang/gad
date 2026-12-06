@@ -160,6 +160,22 @@ func TestImportRoots(t *testing.T) {
 	require.NotContains(t, buf.String(), "SECRET")
 }
 
+// A relative working directory (the CLI's "modules/"): a "./" name from it
+// in the roots.
+func TestImportRootsRelativeWorkDir(t *testing.T) {
+	a, _, _ := layersFixture(t)
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.Chdir(filepath.Dir(a)))
+	defer os.Chdir(wd)
+	opts := gad.DefaultCompilerOptions
+	opts.ModuleMap = gad.NewModuleMap().SetExtImporter(&importers.FileImporter{WorkDir: filepath.Base(a), Roots: roots(t, a)})
+	var buf bytes.Buffer
+	_, err = run(&buf, []byte(`import("./comps.gad")`), opts)
+	require.NoError(t, err)
+	require.Equal(t, "C1\n", buf.String())
+}
+
 // Embeds in the roots: a file and a directory of the layers (read through
 // them, later too); an absolute path elsewhere, a symbolic link out, a
 // config file out of them — refused.

@@ -438,6 +438,11 @@ func (f *FileSystem) Resolve(cwd, name string, exists func(abs string) bool) (st
 	}
 	held := ""
 	for _, c := range candidates {
+		// a relative cwd (a working directory written so): its candidates
+		// absolute, as the layers are named
+		if a, err := filepath.Abs(c); err == nil {
+			c = a
+		}
 		if !f.Contains(c) {
 			continue
 		}
