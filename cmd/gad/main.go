@@ -621,9 +621,22 @@ func cliRoots(workdir string, sourcePath *importers.PathList) *importers.FileSys
 			}
 		}
 	}
-	roots, err := importers.NewFileSystem(layers...)
+	// each layer opened on its own: one that fails is left out (said), the
+	// others still the only roots — never every file instead (failing
+	// closed: no layer, nothing read)
+	var opened []importers.Layer
+	for _, l := range layers {
+		f, err := importers.NewFileSystem(l)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "gad: the root %s (%s) left out: %v\n", l.Name, l.Dir, err)
+			continue
+		}
+		_ = f.Close()
+		opened = append(opened, l)
+	}
+	roots, err := importers.NewFileSystem(opened...)
 	if err != nil {
-		return nil
+		return &importers.FileSystem{}
 	}
 	return roots
 }

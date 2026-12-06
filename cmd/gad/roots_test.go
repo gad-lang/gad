@@ -26,8 +26,12 @@ func TestScriptRoots(t *testing.T) {
 	}
 	write(filepath.Join(lib, "util.gad"), `println("U")`)
 	write(filepath.Join(out, "secret.gad"), `println("SECRET")`)
+	// a GADPATH entry that is no directory: left out, the others still the
+	// roots (never every file instead)
+	notDir := filepath.Join(t.TempDir(), "file")
+	write(notDir, "x")
 	old := sourcePath
-	sourcePath = importers.PathList{lib}
+	sourcePath = importers.PathList{notDir, lib}
 	defer func() { sourcePath, unsafePaths = old, false }()
 
 	run := func(src string) (string, error) {
