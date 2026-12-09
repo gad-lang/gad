@@ -5,8 +5,9 @@ A value given to a place written with a type — a field of a class, an
 interface or a mixin, a `param`, a named param of a function, a `var` or a
 `const` — is **of that type**: a value of it as it is, else **built into it**
 as a value given to a constructor is — a dict into a class, a name into a
-member of an enum (`"a4"`, `#a4`), an array into an array of classes —, else
-refused with a TypeError naming the place.
+member of an enum (`"a4"`, `#a4`), an array into an array of classes, a whole
+number into a `float` or a `decimal` (`top float = 20`) —, else refused with a
+TypeError naming the place.
 
 - **A field's default** is made of its type each time an instance is: a
   literal, a computed one (`= f()`), a mixin's. `n int = "x"` is an error when
@@ -21,18 +22,19 @@ refused with a TypeError naming the place.
 
 ```gad
 enum Paper { a4; a5 }
-class Margins { top float = 20.0 }
+class Margins { top float = 20 } // a whole number: a float
 class Page {
     paper Paper = "a5"          // a name: a member of the enum
     margins Margins = {top: 9.0} // a dict: an instance of the class
     n? int
 }
 p := Page()
-p.margins = {top: 1.0}          // set after: built as given
+before := p.margins.top
+p.margins = {top: 1}            // set after: built as given
 refused := "set"
 try { p.n = "x" } catch { refused = "refused" }
-[typeName(p.paper), typeName(p.margins), p.margins.top, refused]
-= ["Paper", "Margins", 1.0, "refused"]
+[typeName(p.paper), typeName(p.margins), before, p.margins.top, refused]
+= ["Paper", "Margins", 9.0, 1.0, "refused"]
 ```
 
 ## `new(…)`: a value of the type of its place
@@ -108,18 +110,19 @@ o.size = "letter"
 ```gad
 example defaults {
     enum Paper { a4; a5 }
-    class Margins { top float = 20.0 }
+    class Margins { top float = 20 } // a whole number: a float
     class Page {
         paper Paper = "a5"          // a name: a member of the enum
         margins Margins = {top: 9.0} // a dict: an instance of the class
         n? int
     }
     p := Page()
-    p.margins = {top: 1.0}          // set after: built as given
+    before := p.margins.top
+    p.margins = {top: 1}            // set after: built as given
     refused := "set"
     try { p.n = "x" } catch { refused = "refused" }
-    [typeName(p.paper), typeName(p.margins), p.margins.top, refused]
-    = ["Paper", "Margins", 1.0, "refused"]
+    [typeName(p.paper), typeName(p.margins), before, p.margins.top, refused]
+    = ["Paper", "Margins", 9.0, 1.0, "refused"]
 }
 
 example contextualNew {

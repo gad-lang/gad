@@ -29,3 +29,16 @@ func TestClassDefaultsTyped(t *testing.T) {
 	// a field with no default: nil, not refused
 	testExpectRun(t, `class S { n int }; return S().n`, nil, Nil)
 }
+
+// A whole number is a float or a decimal where one is written — a default, a
+// value given, a set, a typed var —: no value lost; a float is not an int.
+func TestTypedWholeNumbers(t *testing.T) {
+	testExpectRun(t, `
+		class M { top float = 20; d decimal = 3; u float = 2u }
+		m := M(; top=25)
+		m.u = 7
+		var x float = 1
+		return [m.top, typeName(m.d), m.u, x]`,
+		nil, Array{Float(25), Str("decimal"), Float(7), Float(1)})
+	expectErrHas(t, `class M { n int = 2.5 }; return M()`, newOpts(), `field "n" expects int, got float`)
+}

@@ -267,6 +267,25 @@ func buildFieldValue(vm *VM, t TypeAssigner, v Object) (out Object, ok bool, err
 		if m, ok := tt.Member(v); ok {
 			return m, true, nil
 		}
+	case *BuiltinObjType:
+		// a whole number into a float or a decimal: no value lost
+		// (`top float = 20`)
+		switch tt.TypeKey() {
+		case TFloat:
+			switch n := v.(type) {
+			case Int:
+				return Float(n), true, nil
+			case Uint:
+				return Float(n), true, nil
+			}
+		case TDecimal:
+			switch n := v.(type) {
+			case Int:
+				return DecimalFromInt(n), true, nil
+			case Uint:
+				return DecimalFromUint(n), true, nil
+			}
+		}
 	}
 	return nil, false, nil
 }
