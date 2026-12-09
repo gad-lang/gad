@@ -219,7 +219,7 @@ func TestRenderRecompilesOnFileChange(t *testing.T) {
     p Changed`, time.Now())
 
 	// Render immediately — change is detected but not yet compiled (debounce).
-	r.TemplateDelay = 50 * time.Millisecond
+	r.TemplateDelay = settleDelay
 	out, err := renderString(r, srcPath, gad.Dict{})
 	if err != nil {
 		t.Fatal(err)
@@ -232,7 +232,7 @@ func TestRenderRecompilesOnFileChange(t *testing.T) {
 	}
 
 	// Wait for debounce, then render again to trigger recompile.
-	time.Sleep(60 * time.Millisecond)
+	time.Sleep(settleDelay + 50*time.Millisecond)
 	out, err = renderString(r, srcPath, gad.Dict{})
 	if err != nil {
 		t.Fatal(err)
@@ -250,6 +250,12 @@ func TestRenderRecompilesOnFileChange(t *testing.T) {
 		t.Fatal("expected non-empty changed files on recompile")
 	}
 }
+
+// settleDelay is the debounce of a test asserting a change is not compiled
+// before it: long enough that a busy machine (the whole suite, in
+// parallel) never takes it between saving a file and the next render —
+// 10 ms did, now and then ("expected still 1 compile …, got 2").
+const settleDelay = 300 * time.Millisecond
 
 func TestRenderFileChangeDetectsImportedFile(t *testing.T) {
 	dir := t.TempDir()
@@ -271,7 +277,7 @@ func TestRenderFileChangeDetectsImportedFile(t *testing.T) {
 		lastChanged  []string
 	)
 	r := newTestRender(t, dir)
-	r.TemplateDelay = 10 * time.Millisecond
+	r.TemplateDelay = settleDelay
 	r.OnRender(func(first bool, mainFile string, files []string, lastTime time.Time, err error) {
 		compileCount.Add(1)
 		lastChanged = files
@@ -297,7 +303,7 @@ func TestRenderFileChangeDetectsImportedFile(t *testing.T) {
 	}
 
 	// Wait for debounce, then render again to trigger recompile.
-	time.Sleep(15 * time.Millisecond)
+	time.Sleep(settleDelay + 50*time.Millisecond)
 	if _, err := renderString(r, tplPath, gad.Dict{}); err != nil {
 		t.Fatal(err)
 	}
