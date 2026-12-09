@@ -1027,7 +1027,7 @@ func (p *Parser) parseFor() *gadxnode.ForStmt {
 
 	s := &gadxnode.ForStmt{
 		NodePos: tok.Pos,
-		Cond:    parseExprStr(condStr, valueAt(tok, "value")),
+		Cond:    forHeader(parseExprStr(condStr, valueAt(tok, "value"))),
 	}
 
 	if p.Token.Token == gadxtoken.Indent {
@@ -1043,6 +1043,63 @@ func (p *Parser) parseFor() *gadxnode.ForStmt {
 
 	s.NodeEnd = bodyEndFor(s)
 	return s
+}
+
+// forHeader is the header of a `@for` with its iterable whole: read as a plain
+// expression, `x in list ?? []` is `(x in list) ?? []` — `in` binds tighter
+// than `??` and the ternary —, a condition, not a loop over `list ?? []`
+// (x undeclared). An `ident in A` that a `??` or a `? :` holds on its left is
+// made `ident in (A ?? B)`, `ident in (A ? B : C)`; in the key-value form
+// (`k, v in …`) its second element. `&&`, `||` are left as they are: a
+// condition of a loop may be written so.
+func forHeader(e gnode.Expr) gnode.Expr {
+	switch t := e.(type) {
+	case *gnode.ArrayExpr:
+		if len(t.Elements) == 2 {
+			t.Elements[1] = liftIn(t.Elements[1])
+		}
+		return t
+	case *gnode.MultiParenExpr:
+		if len(t.PositionalElements) == 2 {
+			t.PositionalElements[1] = liftIn(t.PositionalElements[1])
+		}
+		return t
+	}
+	return liftIn(e)
+}
+
+// liftIn is e with the `ident in A` on its left lifted over the `??` or the
+// ternary that holds it: `(v in A) ?? B` is `v in (A ?? B)`; e itself when
+// there is none.
+func liftIn(e gnode.Expr) gnode.Expr {
+	switch t := e.(type) {
+	case *gnode.BinaryExpr:
+		if t.Token != token.Nullich {
+			return e
+		}
+		in, ok := liftIn(t.LHS).(*gnode.BinaryExpr)
+		if !ok || in.Token != token.In {
+			return e
+		}
+		if _, isIdent := in.LHS.(*gnode.IdentExpr); !isIdent {
+			return e
+		}
+		t.LHS = in.RHS
+		in.RHS = t
+		return in
+	case *gnode.CondExpr:
+		in, ok := liftIn(t.Cond).(*gnode.BinaryExpr)
+		if !ok || in.Token != token.In {
+			return e
+		}
+		if _, isIdent := in.LHS.(*gnode.IdentExpr); !isIdent {
+			return e
+		}
+		t.Cond = in.RHS
+		in.RHS = t
+		return in
+	}
+	return e
 }
 
 func (p *Parser) parseAssignment() *gadxnode.AssignStmt {

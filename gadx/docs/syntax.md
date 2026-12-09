@@ -536,6 +536,17 @@ ul
         li {= item.Title}
 ```
 
+The iterable is the whole expression after `in`: `@for x in list ?? []`,
+`@for k, v in m ?? {}`, `@for x in c ? a : b` loop over `list ?? []`, … (the
+`in` read first would make it a condition with `x` undeclared). A `nil`
+iterable is an empty loop, so `@for x in list` needs no `?? []` either.
+Any other header is a condition (`@for i < n`).
+
+```gadx ignore
+@for tag in post.tags ?? []
+    span.tag {= tag }
+```
+
 ## Empty States
 
 ```gadx ignore
