@@ -26,6 +26,9 @@ const (
 // VM executes the instructions in Bytecode.
 type VM struct {
 	abort        int64
+	// killed: aborted for good (Kill) — no run of it, nor of a VM forked of
+	// its tree, clears it
+	killed int64
 	sp           int
 	ip           int
 	curInsts     []byte
@@ -258,6 +261,29 @@ func (vm *VM) Abort() {
 	atomic.StoreInt64(&vm.abort, 1)
 }
 
+// Kill aborts the VM for good: what runs in it now and every run of it after —
+// of the VMs forked of its tree too (a function called from Go, a method of a
+// class it made) — is aborted (ErrVMAborted), however it is started. A VM
+// running code not trusted is killed at its deadline (a run clears an
+// Abort before it, never a Kill). It is safe to call this method from
+// another goroutine.
+func (vm *VM) Kill() {
+	atomic.StoreInt64(&vm.killed, 1)
+	if r := vm.pool.root; r != nil && r != vm {
+		atomic.StoreInt64(&r.killed, 1)
+	}
+	vm.Abort()
+}
+
+// Killed reports whether the VM, or the root of its tree, was killed (Kill).
+func (vm *VM) Killed() bool {
+	if atomic.LoadInt64(&vm.killed) == 1 {
+		return true
+	}
+	r := vm.pool.root
+	return r != nil && r != vm && atomic.LoadInt64(&r.killed) == 1
+}
+
 // Aborted reports whether VM is aborted. It is safe to call this method from
 // another goroutine.
 func (vm *VM) Aborted() bool {
@@ -266,7 +292,12 @@ func (vm *VM) Aborted() bool {
 
 func (vm *VM) resetState(args Args, namedArgs *NamedArgs) {
 	vm.err = nil
-	atomic.StoreInt64(&vm.abort, 0)
+	// a run clears an abort, never a kill
+	if vm.Killed() {
+		atomic.StoreInt64(&vm.abort, 1)
+	} else {
+		atomic.StoreInt64(&vm.abort, 0)
+	}
 	vm.initCurrentFrame(args, namedArgs)
 	vm.frameIndex = 1
 }
@@ -1822,6 +1853,8 @@ func (v *vmPool) _acquire(vm *VM, cf *CompiledFunction) *VM {
 	vm.pool = vmPool{
 		root: v.root,
 	}
+	// a VM of the sync pool: no kill of its last tree (its root's is read)
+	atomic.StoreInt64(&vm.killed, 0)
 	vm.noPanic = v.root.noPanic
 	vm.SetupOpts = v.root.SetupOpts
 	vm.ObjectToWriter = v.root.ObjectToWriter
