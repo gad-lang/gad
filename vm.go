@@ -270,7 +270,9 @@ func (vm *VM) Abort() {
 func (vm *VM) Kill() {
 	atomic.StoreInt64(&vm.killed, 1)
 	if r := vm.pool.root; r != nil && r != vm {
+		// the whole tree, from its root: what runs in any VM of it now
 		atomic.StoreInt64(&r.killed, 1)
+		r.Abort()
 	}
 	vm.Abort()
 }

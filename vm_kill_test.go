@@ -61,4 +61,25 @@ func TestVMKill(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("a function called after a Kill: not aborted")
 	}
+	// a VM of its tree killed: the root running now aborted too, and killed
+	bi := NewBuiltins()
+	res, err := Compile(NewSymbolTable(bi.NameSet), []byte(`for {}`), DefaultCompileOptions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm = NewVM(bi.Build(), res.BC())
+	go func() { _, err := vm.Run(); done <- err }()
+	time.Sleep(50 * time.Millisecond)
+	vm.Fork(res.BC().Main, false).Kill()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("the root of a VM killed ran on")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the root of a VM killed: not aborted")
+	}
+	if !vm.Killed() {
+		t.Error("the root of a VM killed: not killed")
+	}
 }
