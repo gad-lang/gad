@@ -632,8 +632,17 @@ lines are all accepted. Indentation inside the parentheses is ignored.
 
 Each form compiles to a Gad grouped declaration, e.g. `var (a, b={name: "test"}, x)`.
 
-`@var` names are **untyped** (Gad's `var`/`const` have no type annotation — only
-`@param`/`@global` do); `@var x int` is a parse error, not a typed variable.
+A name may have a **type**, as a `@param`'s (`x T`, `x? T` nullable, `x T|U`):
+the value given — when declared and each time it is set after — is of it,
+built into it as a typed field's is (a dict into a class), else refused; a
+`new(…)` beside it is a value of the type (Gad's typed `var`/`const`, see
+[typed values](../../doc/samples/typed_values.md)).
+
+```gadx ignore
+@var page Page = new(; title="x")   // Page(; title="x")
+@var (n int = 1, label? str)
+@const k Paper = #a4
+```
 
 ## Constant Declarations
 
@@ -651,7 +660,8 @@ constant must have an initializer** (a value-less `@const x` is a compile error)
 )
 ```
 
-Each form compiles to a Gad grouped declaration, e.g. `const (a=1, b=2)`.
+Each form compiles to a Gad grouped declaration, e.g. `const (a=1, b=2)`. A
+constant may have a type as a `@var` does (`@const k Paper = #a4`).
 
 ## Enums
 

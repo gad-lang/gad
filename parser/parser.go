@@ -4199,8 +4199,15 @@ func (p *Parser) ParseValueSpec(keyword token.Token, multi bool, prev []node.Spe
 
 	var idents []*node.IdentExpr
 	var values []node.Expr
+	var types []*node.TypedIdentExpr
 	if p.Token.Token == token.Ident {
-		ident := p.ParseIdent()
+		// a name and, as a param's (ParseTypedIdent), its types: `var x T = v`,
+		// `const k? T|U = v`
+		typed := p.ParseTypedIdent()
+		ident := typed.Ident
+		if len(typed.Type) > 0 || typed.Nullable {
+			types = append(types, typed)
+		}
 		var expr node.Expr
 		if p.Token.Token == token.Assign {
 			p.Next()
@@ -4240,6 +4247,7 @@ func (p *Parser) ParseValueSpec(keyword token.Token, multi bool, prev []node.Spe
 	spec := &node.ValueSpec{
 		Idents: idents,
 		Values: values,
+		Types:  types,
 		Data:   i,
 		Doc:    doc,
 	}

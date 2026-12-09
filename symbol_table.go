@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+
+	"github.com/gad-lang/gad/parser/node"
 )
 
 // SymbolScope represents a symbol scope.
@@ -81,9 +83,23 @@ type Symbol struct {
 	Assigned bool
 	Constant bool
 	Original *Symbol
+	// Typed is the type of a var or a const declared with one (`var x T`):
+	// what it is given is made of its type (:typedValue); nil, untyped.
+	Typed *node.TypedIdentExpr
 	// hoistPending marks a const the block declared at its start whose
 	// declaration has not assigned it yet (compiler_hoist.go).
 	hoistPending bool
+}
+
+// TypedOf is the type the symbol was declared with — a free one's, its
+// original's —; nil when it has none.
+func (s *Symbol) TypedOf() *node.TypedIdentExpr {
+	for x := s; x != nil; x = x.Original {
+		if x.Typed != nil {
+			return x.Typed
+		}
+	}
+	return nil
 }
 
 func (s *Symbol) String() string {

@@ -115,6 +115,9 @@ func (c *Compiler) hoistCollect(stmts []node.Stmt) (*hoistScope, error) {
 				spec := sp.(*node.ValueSpec)
 				for i, id := range spec.Idents {
 					one := &node.ValueSpec{Idents: []*node.IdentExpr{id}, Values: []node.Expr{spec.Values[i]}}
+					if t := spec.TypedAt(i); t != nil {
+						one.Types = []*node.TypedIdentExpr{t} // `const k T = v`
+					}
 					if err := add(s, &hoistItem{
 						name:  id,
 						kind:  hoistValue,

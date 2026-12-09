@@ -632,6 +632,9 @@ func (c *Compiler) compileStmts(stmt ...node.Stmt) (err error) {
 	if err != nil {
 		return err
 	}
+	if err = c.expandNew(stmt); err != nil {
+		return err
+	}
 	return c.hoisted(stmt, func() error { return c.compileStmtList(stmt...) })
 }
 

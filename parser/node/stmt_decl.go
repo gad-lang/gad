@@ -133,8 +133,11 @@ type ValueSpec struct {
 	// Pattern is a destructuring left side (`const { … } = v` / `const [ … ] = v`).
 	// When set, Idents is empty and Values holds the single source expression.
 	Pattern Expr
-	Data    any               // iota
-	Doc     *ast.CommentGroup // doc comment preceding the spec (linked to ident); or nil
+	// Types are the types of the idents, by their index (`var x T = v`,
+	// `const k T? = v`): nil, or nil at an index, untyped.
+	Types []*TypedIdentExpr
+	Data  any               // iota
+	Doc   *ast.CommentGroup // doc comment preceding the spec (linked to ident); or nil
 }
 
 // specNode() ensures that only spec nodes can be assigned to a Spec.
@@ -160,13 +163,25 @@ func (s *ValueSpec) String() string {
 	}
 	vals := make([]string, 0, len(s.Idents))
 	for i := range s.Idents {
+		name := s.Idents[i].String()
+		if t := s.TypedAt(i); t != nil {
+			name = t.String()
+		}
 		if s.Values[i] != nil {
-			vals = append(vals, fmt.Sprintf("%s = %v", s.Idents[i], s.Values[i]))
+			vals = append(vals, fmt.Sprintf("%s = %v", name, s.Values[i]))
 		} else {
-			vals = append(vals, s.Idents[i].String())
+			vals = append(vals, name)
 		}
 	}
 	return strings.Join(vals, ", ")
+}
+
+// TypedAt is the typed ident at i (`x T`, `x? T`); nil when it is untyped.
+func (s *ValueSpec) TypedAt(i int) *TypedIdentExpr {
+	if i < len(s.Types) && s.Types[i] != nil && (len(s.Types[i].Type) > 0 || s.Types[i].Nullable) {
+		return s.Types[i]
+	}
+	return nil
 }
 
 // valueless reports whether the spec declares only identifiers (no initial
@@ -218,7 +233,11 @@ func (s *ValueSpec) WriteCode(ctx *CodeWriteContext) {
 
 	last := len(s.Idents) - 1
 	for i := range s.Idents {
-		s.Idents[i].WriteCode(ctx)
+		if t := s.TypedAt(i); t != nil {
+			t.WriteCode(ctx)
+		} else {
+			s.Idents[i].WriteCode(ctx)
+		}
 		if s.Values[i] != nil {
 			ctx.WriteString(" = ")
 			s.Values[i].WriteCode(ctx)

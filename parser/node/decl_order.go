@@ -315,7 +315,7 @@ func hasEffect(v Expr) bool {
 
 // writeShortVar renders a single `var name = value` as the short form
 // `name := value` (equivalent semantics) and returns true when it applied. Only
-// a var with exactly one identifier and a value collapses; valueless vars,
+// an untyped var with exactly one identifier and a value collapses; valueless vars,
 // const/global, destructuring patterns and multi-item groups take the normal
 // path.
 func (d *GenDecl) writeShortVar(ctx *CodeWriteContext) bool {
@@ -323,7 +323,8 @@ func (d *GenDecl) writeShortVar(ctx *CodeWriteContext) bool {
 		return false
 	}
 	vs, ok := d.Specs[0].(*ValueSpec)
-	if !ok || vs.Pattern != nil || len(vs.Idents) != 1 || len(vs.Values) != 1 || vs.Values[0] == nil {
+	if !ok || vs.Pattern != nil || len(vs.Idents) != 1 || len(vs.Values) != 1 || vs.Values[0] == nil ||
+		vs.TypedAt(0) != nil { // typed: `:=` has no place for its type
 		return false
 	}
 	lead := isLeadDoc(vs.Doc, vs)

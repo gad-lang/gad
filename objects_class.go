@@ -48,6 +48,22 @@ type ClassField struct {
 	Meta KeyValueArray
 }
 
+// MetaOverride is the metadata of a field declared again over a parent's
+// (`*P`) that the parent sees: `[override] page Page = new(; …)` — set on the
+// class's instance, set on its parents' that declare it (a method of a parent
+// reads it), each by its own type. Without it the parent keeps its own field.
+const MetaOverride = "override"
+
+// IsOverride says the field is `[override]`.
+func (f *ClassField) IsOverride() bool {
+	for _, kv := range f.Meta {
+		if kv.K.ToString() == MetaOverride {
+			return kv.V == nil || !kv.V.IsFalsy()
+		}
+	}
+	return false
+}
+
 func (f *ClassField) IsFalsy() bool {
 	return false
 }

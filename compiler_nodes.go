@@ -751,6 +751,12 @@ func (c *Compiler) compileDeclValue(nd *node.GenDecl) error {
 				lastExpr = v
 			}
 
+			typed := spec.TypedAt(i)
+			if typed != nil {
+				// of its type: what it is given made a value of it
+				v = typedValueExpr(v, typed)
+			}
+
 			assign := &node.AssignStmt{
 				Token:    token.Define,
 				LHS:      leftExpr,
@@ -762,6 +768,11 @@ func (c *Compiler) compileDeclValue(nd *node.GenDecl) error {
 				return c.compileAssignStmt(assign, assign.LHS, assign.RHS, nd.Tok, assign.Token)
 			}); err != nil {
 				return err
+			}
+			if typed != nil {
+				if sym, ok := c.symbolTable.Resolve(ident.Name); ok {
+					sym.Typed = typed
+				}
 			}
 		}
 	}
@@ -816,6 +827,27 @@ func (c *Compiler) compileAssignStmt(
 	compile, err := c.checkAssignment(nd, lhs, rhs, op)
 	if err != nil || !compile {
 		return err
+	}
+
+	// a var declared with a type takes values of it: `x = v` is
+	// `x = :typedValue(v, T)`, `x += v` is `x = :typedValue(x + v, T)`
+	if keyword == token.Var && len(lhs) == 1 && len(rhs) == 1 && op != token.Define {
+		if id, ok := lhs[0].(*node.IdentExpr); ok {
+			if sym, ok := c.symbolTable.Resolve(id.Name); ok {
+				if typed := sym.TypedOf(); typed != nil {
+					v := rhs[0]
+					if op != token.Assign {
+						bin := token.Unassign(op)
+						if bin == op || bin == token.Inc || bin == token.Dec {
+							return c.Errorf(nd, "%s of the typed %s: write %s = …", op, id.Name, id.Name)
+						}
+						v = &node.BinaryExpr{Token: bin, LHS: id, RHS: v, TokenPos: v.Pos()}
+					}
+					rhs = []node.Expr{typedValueExpr(v, typed)}
+					op = token.Assign
+				}
+			}
+		}
 	}
 
 	// Parallel multi-value assignment: `a, b = 1, 2` (and with a trailing
@@ -4002,6 +4034,9 @@ func (c *Compiler) compileFileStmts(stmts node.Stmts) (err error) {
 	}
 	if lastExport < 0 {
 		return c.compileStmts(stmts...)
+	}
+	if err := c.expandNew(stmts); err != nil {
+		return err
 	}
 	// one list — its consts visible in the whole file —, the exports flushed
 	// after the last one

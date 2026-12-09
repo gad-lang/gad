@@ -114,17 +114,33 @@ func TestTypedGlobalDirective(t *testing.T) {
 	}
 }
 
-// TestVarConstRejectTypes documents that `@var`/`@const` do NOT accept typed
-// names: Gad's `var`/`const` have no type syntax (only `param`/`global` do). The
-// declaration fails to compile.
-func TestVarConstRejectTypes(t *testing.T) {
-	for _, src := range []string{
-		"@var x int = 1\n@main\n    p {=x}\n",
-		"@var (x int = 1)\n@main\n    p {=x}\n",
-		"@const x int = 1\n@main\n    p {=x}\n",
+// TestVarConstTyped covers `@var`/`@const` with typed names — as `param`'s
+// (they lower to Gad's `var`/`const`, which take a type after the name): the
+// value made of the type (a dict into a class, `new(…)` of the type), a
+// value of another type refused, also when set after.
+func TestVarConstTyped(t *testing.T) {
+	const decls = "@class Page { label str = \"a5\"; n int = 1 }\n"
+	for _, tc := range []struct{ name, src, want string }{
+		{"var", "@var x int = 1\n@main\n    p {=x}\n", "<p>1</p>"},
+		{"var group", "@var (x int = 1, y? str)\n@main\n    p {=x}{=y ?? \"-\"}\n", "<p>1-</p>"},
+		{"const", "@const x int = 1\n@main\n    p {=x}\n", "<p>1</p>"},
+		{"const new", decls + "@const k Page = new(; n=3)\n@main\n    p {=typeName(k)}{=k.n}\n", "<p>Page3</p>"},
+		{"var new", decls + "@var pg Page = new(; label=\"a4\")\n@main\n    p {=typeName(pg)}{=pg.label}{=pg.n}\n", "<p>Pagea41</p>"},
+		{"var dict", decls + "@var pg Page = {n: 7}\n@main\n    p {=pg.label}{=pg.n}\n", "<p>a57</p>"},
 	} {
-		if _, err := renderErr(t, src, nil); err == nil {
-			t.Fatalf("expected a compile error for typed var/const, got none\nsrc:\n%s", src)
+		t.Run(tc.name, func(t *testing.T) {
+			if got := strings.TrimSpace(renderGadx(t, tc.src, nil)); got != tc.want {
+				t.Fatalf("render = %q, want %q\nsrc:\n%s", got, tc.want, tc.src)
+			}
+		})
+	}
+	for _, src := range []string{
+		"@var x int = \"s\"\n@main\n    p {=x}\n",
+		"@const x int = \"s\"\n@main\n    p {=x}\n",
+		"@var x int = 1\n@main\n    ~ x = \"s\"\n    p {=x}\n",
+	} {
+		if _, err := renderErr(t, src, nil); err == nil || !strings.Contains(err.Error(), `"x" expects int, got str`) {
+			t.Errorf("a str given to x int: %v\nsrc:\n%s", err, src)
 		}
 	}
 }

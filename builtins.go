@@ -351,6 +351,15 @@ const (
 	// type. Appended after every earlier builtin, so existing builtin indexes
 	// do not shift.
 	BuiltinTypeUnionSpread
+	// BuiltinTypedValue is `:typedValue(v, nullable, T…)`, what a value given
+	// to a var or a const declared with a type goes through (TypedValueFunc).
+	// Appended after every earlier builtin, so existing builtin indexes do not
+	// shift.
+	BuiltinTypedValue
+	// BuiltinNewValue is `:newValue(…)`, a `new(…)` in the arguments of
+	// another: a NewValue, made a value of the type it is given to
+	// (NewValueFunc).
+	BuiltinNewValue
 
 	BuiltinEnd_
 )
@@ -450,6 +459,8 @@ var BuiltinsMap = map[string]BuiltinType{
 	"TypeError":               BuiltinTypeError,
 
 	":makeArray":     BuiltinMakeArray,
+	":typedValue":    BuiltinTypedValue,
+	":newValue":      BuiltinNewValue,
 	":makeArrayRest": BuiltinMakeArrayRest,
 	"cap":            BuiltinCap,
 
@@ -984,6 +995,16 @@ var BuiltinObjects = BuiltinObjectsMap{
 	BuiltinTypeUnionSpread: &BuiltinFunction{
 		FuncName:              "TypeUnionSpread",
 		Value:                 TypeUnionSpreadFunc,
+		AcceptMethodsDisabled: true,
+	},
+	BuiltinTypedValue: &BuiltinFunction{
+		FuncName:              ":typedValue",
+		Value:                 TypedValueFunc,
+		AcceptMethodsDisabled: true,
+	},
+	BuiltinNewValue: &BuiltinFunction{
+		FuncName:              ":newValue",
+		Value:                 NewValueFunc,
 		AcceptMethodsDisabled: true,
 	},
 	BuiltinContract: &BuiltinFunction{

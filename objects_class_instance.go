@@ -134,17 +134,47 @@ func (o *ClassInstance) Name() string {
 // typed field can never hold a value of the wrong type. The dict cloned for class
 // construction leaves the caller's literal unmutated.
 func acceptFieldValue(vm *VM, field *ClassField, v Object) (Object, error) {
-	if len(field.Types) == 0 {
+	return acceptTyped(vm, field.Name, true, field.Types, field.Nullable, v)
+}
+
+// AcceptTypedValue is v as one of the types takes it (nullable: nil too) —
+// what a typed field, var or const is given —: v itself when it is of one,
+// else built into one (a dict into a class, a name into a member of an enum,
+// an array into an array of classes, a NewValue made by the one type it may
+// be made of); a TypeError for anything else, what saying what was given.
+func AcceptTypedValue(vm *VM, what string, types FieldTypes, nullable bool, v Object) (Object, error) {
+	return acceptTyped(vm, what, false, types, nullable, v)
+}
+
+// acceptTyped is AcceptTypedValue of the place name — a field's (field: said
+// `field "name"`), else said as it is —, its words made only for an error.
+func acceptTyped(vm *VM, name string, field bool, types FieldTypes, nullable bool, v Object) (Object, error) {
+	what := func() string {
+		if field {
+			return "field " + strconv.Quote(name)
+		}
+		return name
+	}
+	if nv, ok := v.(*NewValue); ok {
+		// new(…): of the one type of them it may be made of
+		t, err := newValueType(what(), types)
+		if err != nil {
+			return nil, err
+		}
+		if v, err = nv.Make(vm, t); err != nil {
+			return nil, err
+		}
+	}
+	if len(types) == 0 {
 		return v, nil // untyped: accepts anything
 	}
 	if v == Nil || v == nil {
 		// nil is accepted only for a nullable field (`name? T`); a plain typed
 		// field rejects it, like a non-nullable parameter.
-		if field.Nullable {
+		if nullable {
 			return v, nil
 		}
-		return nil, ErrType.NewErrorf("field %q expects %s, got nil",
-			field.Name, field.Types.String())
+		return nil, ErrType.NewErrorf("%s expects %s, got nil", what(), types.String())
 	}
 
 	// Already of an accepted type: validate with the same value-based
@@ -152,7 +182,22 @@ func acceptFieldValue(vm *VM, field *ClassField, v Object) (Object, error) {
 	// TypeAssigner.CanAssignVM) — an exact type, a subclass of a class type, or a
 	// value structurally satisfying an interface type. The field accepts the union
 	// of its declared types.
-	for _, t := range field.Types {
+	// the common case first: a value of exactly one of the types — a builtin
+	// (an Int of int), an instance of the class itself —, no assigner asked
+	vt := v.Type()
+	for _, t := range types {
+		switch tt := t.(type) {
+		case *BuiltinObjType:
+			if k, ok := vt.(BuiltinObjTypeKey); ok && k == tt.TypeKey() {
+				return v, nil
+			}
+		case *Class:
+			if vt == ObjectType(tt) {
+				return v, nil
+			}
+		}
+	}
+	for _, t := range types {
 		if _, err := AssignToType(vm, v, t); err == nil {
 			return v, nil
 		}
@@ -162,7 +207,7 @@ func acceptFieldValue(vm *VM, field *ClassField, v Object) (Object, error) {
 	// key/value source (a dict, key-value array or any item-getter) into an
 	// instance of a class, an array into an array of classes item by item —,
 	// recursively (github.com/gad-lang/gad issue #4).
-	for _, t := range field.Types {
+	for _, t := range types {
 		out, ok, err := buildFieldValue(vm, t, v)
 		if err != nil {
 			return nil, err
@@ -171,8 +216,27 @@ func acceptFieldValue(vm *VM, field *ClassField, v Object) (Object, error) {
 			return out, nil
 		}
 	}
-	return nil, ErrType.NewErrorf("field %q expects %s, got %s",
-		field.Name, field.Types.String(), v.Type().Name())
+	return nil, ErrType.NewErrorf("%s expects %s, got %s", what(), types.String(), v.Type().Name())
+}
+
+// newValueType is the type of types a NewValue given to what is made of:
+// the one that may be called — a class, a list type —, nil excluded.
+func newValueType(what string, types FieldTypes) (Object, error) {
+	var found Object
+	for _, t := range types {
+		if _, ok := t.(CallerObject); !ok || t == TNil {
+			continue
+		}
+		if found != nil {
+			return nil, ErrType.NewErrorf("new(…) given to %s: its type is one of several (%s): write the one to make",
+				what, types.String())
+		}
+		found = t
+	}
+	if found == nil {
+		return nil, ErrType.NewErrorf("new(…) given to %s: no type of it to make (%s)", what, types.String())
+	}
+	return found, nil
 }
 
 // buildFieldValue builds v into a value of the type t, when it can: a
@@ -301,6 +365,13 @@ func (o *ClassInstance) Init(vm *VM, fields Dict) (err error) {
 	if err = applyInitFields(vm, o.class.initFields, o.fields); err != nil {
 		return
 	}
+	// the defaults computed — the mixins', the class's —, of the types of
+	// their fields as a value given is (acceptFieldValue)
+	for name, v := range o.fields {
+		if o.fields[name], err = o.acceptDefault(vm, name, v); err != nil {
+			return
+		}
+	}
 
 	// [autoGroupKeys]: the fields of a group (`{ … }` in the body: the field
 	// $N, its class anonymous) given flat — the record's own keys —, not
@@ -373,11 +444,18 @@ func (o *ClassInstance) Init(vm *VM, fields Dict) (err error) {
 			if field.Value == nil {
 				o.fields[name] = Nil
 			} else {
+				var v Object
 				switch t := field.Value.(type) {
 				case *ComputedValue:
-					o.fields[name], err = DoCall(t.CallerObject, Call{VM: vm})
+					if v, err = DoCall(t.CallerObject, Call{VM: vm}); err != nil {
+						return
+					}
 				default:
-					o.fields[name] = field.Value
+					v = field.Value
+				}
+				// a default of the type of its field, as a value given
+				if o.fields[name], err = o.acceptDefault(vm, name, v); err != nil {
+					return
 				}
 			}
 		}
@@ -391,6 +469,14 @@ func (o *ClassInstance) Init(vm *VM, fields Dict) (err error) {
 		}
 	}
 
+	// [override]: the parents see the fields it declares again
+	for name, field := range o.class.fieldsMap {
+		if field.IsOverride() {
+			if err = o.overrideParents(vm, name, o.fields[name]); err != nil {
+				return
+			}
+		}
+	}
 	return
 }
 
@@ -583,13 +669,64 @@ func (o *ClassInstance) SetFieldValue(vm *VM, name string, value Object) error {
 		return NewStructPropertyInstanceError(name, "no has setter")
 	}
 
-	if inst := o.ResolveField(name); inst != nil {
-		inst.fields[name] = value
-	} else {
-		o.fields[name] = value
+	inst := o.ResolveField(name)
+	if inst == nil {
+		inst = o
 	}
-
+	// a typed field takes a value of its type — built into it as a value
+	// given to the constructor is (acceptFieldValue) —, nothing else
+	fd := inst.class.fieldsMap[name]
+	if fd != nil {
+		v, err := acceptFieldValue(vm, fd, value)
+		if err != nil {
+			return err
+		}
+		value = v
+	}
+	inst.fields[name] = value
+	if fd != nil && fd.IsOverride() {
+		return inst.overrideParents(vm, name, value)
+	}
 	return nil
+}
+
+// overrideParents sets the field name of the parents of o that declare it
+// to v — o's field `[override]`, declared again —: a method of a parent reads
+// it as o has it. Each parent takes it by its own type.
+func (o *ClassInstance) overrideParents(vm *VM, name string, v Object) error {
+	for _, p := range o.parents {
+		if p == nil {
+			continue
+		}
+		inst := p.ResolveField(name)
+		if inst == nil {
+			continue
+		}
+		pv := v
+		if fd := inst.class.fieldsMap[name]; fd != nil {
+			var err error
+			if pv, err = acceptFieldValue(vm, fd, v); err != nil {
+				return fmt.Errorf("[override] %s.%s over %s: %w", o.class.Name(), name, inst.class.Name(), err)
+			}
+		}
+		inst.fields[name] = pv
+	}
+	return nil
+}
+
+// acceptDefault is the default v of the field name of o as its type takes it
+// (acceptFieldValue): a default nil — no default — is left nil, its field
+// given or not.
+func (o *ClassInstance) acceptDefault(vm *VM, name string, v Object) (Object, error) {
+	fd := o.class.fieldsMap[name]
+	if fd == nil || v == nil || v == Nil {
+		return v, nil
+	}
+	out, err := acceptFieldValue(vm, fd, v)
+	if err != nil {
+		return nil, fmt.Errorf("the default of %s.%s: %w", o.class.Name(), name, err)
+	}
+	return out, nil
 }
 
 func (o *ClassInstance) Methods() *IndexGetProxy {

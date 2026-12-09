@@ -48,6 +48,7 @@
 - [type_unions](type_unions.md)
 - [typed_arrays](typed_arrays.md)
 - [typed_dicts](typed_dicts.md)
+- [typed_values](typed_values.md)
 - [types](types.md)
 - [unary_operators](unary_operators.md)
 - [user_operators](user_operators.md)

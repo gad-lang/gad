@@ -59,7 +59,8 @@ global (user !?= "guest")     // only when "user" is not provided at all
 
 `var` declares one or more locals, optionally initialized (uninitialized ⇒
 `nil`). A self-referential function value must be declared before it is assigned,
-because the right-hand side is compiled first.
+because the right-hand side is compiled first. A name may have a type, as a
+`param`'s (`var x T = v`, `const k T = v`): see [typed values](typed_values.gad).
 
 ```gad
 var foo            // nil

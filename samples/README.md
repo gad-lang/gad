@@ -47,6 +47,7 @@ layout settings are stored in [`.gad/gad.yaml`](.gad/gad.yaml).
 | `class/spread_members.gad`    | `**Expr` in a class body: fields, methods and props given at run time |
 | `mixins.gad`               | `mixin { … }` and `use A, B`: reusable field/prop/method bundles, parents, dedup, the `this` interface |
 | `generics.gad`             | generic `class`/`interface`/`mixin` (`class P[X int, Y float]`): aliases, `Name[A, B]` instances, self-reference, a mixin as a type, `@tparams` |
+| `typed_values.gad`         | values of a type: field defaults and sets built or refused, the contextual `new(…)`, typed `var`/`const`, `[override]` |
 | `method_interfaces.gad`   | `<…>` func headers, `meti` interfaces, `implements` |
 | `ranges.gad`               | the `..` range operator, steps, temporal ranges   |
 | `user_operators.gad`       | user operators `<<<` `>>>` `%%` via `gad.binOp`  |
