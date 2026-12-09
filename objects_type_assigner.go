@@ -130,12 +130,12 @@ func incompatibleAssign(vm *VM, obj Object, to TypeAssigner) error {
 // is returned itself, not a copy (`[1, 2] :> array`, `[1, 2] :> []int`); any
 // other target is an error that points to `::>` (`[1, 2] :> []str`).
 func AssignToTypeTransformStrict(vm *VM, obj, to Object) (Object, error) {
+	// a type that makes its values of another (an enum: a member of its name
+	// or its value)
+	if v, ok, err := transformBy(vm, to, obj); ok || err != nil {
+		return v, err
+	}
 	switch t := to.(type) {
-	case *Enum:
-		if m, ok := t.Member(obj); ok {
-			return m, nil
-		}
-		return nil, enumMemberError(obj, t)
 	case *Interface, *Class:
 		return AssignToTypeTransform(vm, obj, to)
 	case *Contract:
@@ -193,16 +193,13 @@ func AssignToTypeTransform(vm *VM, obj, to Object) (Object, error) {
 	case *TypedKeyValueArrayType:
 		return t.transform(vm, obj)
 	}
+	// a type that makes its values of another: `"Name" ::> Enum` (or its
+	// value) the member — an int or a uint value only, never a float, a
+	// decimal or a bool
+	if v, ok, err := transformBy(vm, to, obj); ok || err != nil {
+		return v, err
+	}
 	switch t := to.(type) {
-	case *Enum:
-		// `"Name" :> Enum` (or its value): the member — an int or a uint
-		// value only, never a float, a decimal or a bool
-		if m, ok := t.Member(obj); ok {
-			return m, nil
-		}
-		if _, isMember := obj.(*EnumValue); !isMember {
-			return nil, enumMemberError(obj, t)
-		}
 	case *Contract:
 		// the instance of the contract
 		return t.Instance(vm, obj, nil)
@@ -320,6 +317,25 @@ func assignerAcceptsType(a TypeAssigner, t ObjectType) bool {
 		return IsAssignableTo(t, aot)
 	}
 	return true
+}
+
+// ObjectTypeWithTransformBinOperator is implemented by a type that handles the
+// transforming casts `:>` and `::>` as the right operand — a value of it made
+// of the left one (an enum: its member of a name or a value) —, and so what a
+// typed place (a field, a var, a const) is given: ok false when left is not
+// one it takes, err saying why (or nil: another may take it).
+type ObjectTypeWithTransformBinOperator interface {
+	BinOpTransform(vm *VM, left Object) (value Object, ok bool, err error)
+}
+
+// transformBy is obj made a value of the type to by to itself
+// (ObjectTypeWithTransformBinOperator); ok false when to is not one, or does
+// not take obj.
+func transformBy(vm *VM, to, obj Object) (Object, bool, error) {
+	if t, ok := to.(ObjectTypeWithTransformBinOperator); ok {
+		return t.BinOpTransform(vm, obj)
+	}
+	return nil, false, nil
 }
 
 // enumMemberError is the error of obj that is no member of e: a name, an int

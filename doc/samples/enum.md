@@ -231,6 +231,31 @@ canWrite(ada):  true
 >>>
 ```
 
+## A member made of its name or its value
+
+An enum makes its members of their names and of their int or uint values: it
+is the right side of the transforming casts (`"W" :> Perm`, `2 ::> Perm`) —
+in Go, an `ObjectTypeWithTransformBinOperator` —, and so of what a typed
+place is given: a field of a class, a typed `var` or `const`, the default of
+either (`perm Perm = "Read"`, and `#Read`, the same text). A value that is
+no member is refused, saying so. Comparing is not converting: `Perm.Read ==
+"Read"` is false — a member is not its name.
+
+See [typed values](typed_values.gad).
+
+```gad
+enum State { A; B }
+class Job { state State = "A" }  // a default: the member of its name
+var s State = #B                 // #B is the text "B"
+j := Job()
+j.state = "B"                    // set: made of its name too
+refused := "set"
+try { s = "Z" } catch { refused = "refused" }
+[("A" :> State) == State.A, (2 :> State).name, typeName(Job().state),
+    j.state == State.B, s == State.B, refused, State.A == "A"]
+= [true, "B", "State", true, true, "refused", false]
+```
+
 ## Example — `enum.gad`
 
 ```gad
@@ -402,6 +427,19 @@ isWrite(Read):  false
 isWrite(42):   rejected
 canWrite(ada):  true
 >>>
+
+example convert {
+    enum State { A; B }
+    class Job { state State = "A" }  // a default: the member of its name
+    var s State = #B                 // #B is the text "B"
+    j := Job()
+    j.state = "B"                    // set: made of its name too
+    refused := "set"
+    try { s = "Z" } catch { refused = "refused" }
+    [("A" :> State) == State.A, (2 :> State).name, typeName(Job().state),
+        j.state == State.B, s == State.B, refused, State.A == "A"]
+    = [true, "B", "State", true, true, "refused", false]
+}
 
 return Perm.Delete.value
 ```

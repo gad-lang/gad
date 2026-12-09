@@ -91,6 +91,18 @@ func (e *Enum) Iterate(_ *VM, na *NamedArgs) Iterator {
 // order of iteration, ToArray and the `@values`/`@pairs` accessors.
 // Member is the member of e v names: v a member of e already, its name (a
 // str), else its value; false when none is.
+// BinOpTransform is the member of the enum left is — its name (`"a4" :> Paper`,
+// a typed field given "a4") or its int or uint value —: the enum's
+// ObjectTypeWithTransformBinOperator. Not one, ok false and why.
+func (e *Enum) BinOpTransform(_ *VM, left Object) (Object, bool, error) {
+	if m, ok := e.Member(left); ok {
+		return m, true, nil
+	}
+	return nil, false, enumMemberError(left, e)
+}
+
+var _ ObjectTypeWithTransformBinOperator = (*Enum)(nil)
+
 func (e *Enum) Member(v Object) (*EnumValue, bool) {
 	switch x := v.(type) {
 	case *EnumValue:

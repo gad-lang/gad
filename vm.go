@@ -25,10 +25,10 @@ const (
 
 // VM executes the instructions in Bytecode.
 type VM struct {
-	abort        int64
+	abort int64
 	// killed: aborted for good (Kill) — no run of it, nor of a VM forked of
 	// its tree, clears it
-	killed int64
+	killed       int64
 	sp           int
 	ip           int
 	curInsts     []byte

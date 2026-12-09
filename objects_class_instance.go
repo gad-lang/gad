@@ -245,6 +245,11 @@ func newValueType(what string, types FieldTypes) (Object, error) {
 // by the element types, nested to its depth. ok is false when t takes no such
 // value.
 func buildFieldValue(vm *VM, t TypeAssigner, v Object) (out Object, ok bool, err error) {
+	// a type that makes its values of another (an enum: a member by its name
+	// or its value); what it does not take, the other types of the field may
+	if out, ok, _ := transformBy(vm, t, v); ok {
+		return out, true, nil
+	}
 	switch tt := t.(type) {
 	case *Class:
 		src, isDict := asTransformDict(vm, v)
@@ -262,11 +267,6 @@ func buildFieldValue(vm *VM, t TypeAssigner, v Object) (out Object, ok bool, err
 		return inst, true, nil
 	case *ArrayType:
 		return buildArray(vm, tt, v, tt.Depth)
-	case *Enum:
-		// a member by its name, or its value
-		if m, ok := tt.Member(v); ok {
-			return m, true, nil
-		}
 	case *BuiltinObjType:
 		// a whole number into a float or a decimal: no value lost
 		// (`top float = 20`)
@@ -505,15 +505,27 @@ func (o *ClassInstance) ReprTypeName() string {
 
 func (o *ClassInstance) Instances() func(yield func(instance *ClassInstance) bool) {
 	return func(yield func(*ClassInstance) bool) {
-		if !yield(o) {
-			return
+		o.instances(yield)
+	}
+}
+
+// instances yields o, then each parent's instances — its own parents', and
+// theirs (a field or a method of a grandparent: `C { *P }`, `P { *G }`) —,
+// the nearest first; false when yield stopped.
+func (o *ClassInstance) instances(yield func(*ClassInstance) bool) bool {
+	if !yield(o) {
+		return false
+	}
+	for i := len(o.class.parents) - 1; i >= 0; i-- {
+		p := o.parents[o.class.parents[i].Alias]
+		if p == nil {
+			continue
 		}
-		for i := len(o.class.parents) - 1; i >= 0; i-- {
-			if !yield(o.parents[o.class.parents[i].Alias]) {
-				return
-			}
+		if !p.instances(yield) {
+			return false
 		}
 	}
+	return true
 }
 
 func (o *ClassInstance) WalkInstances(cb func(path []*ClassInstance, instance *ClassInstance) (mode utils.WalkMode)) {
