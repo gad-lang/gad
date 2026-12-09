@@ -252,6 +252,12 @@ func (r *Render) HandlerFunc(filePath string, model func(*http.Request) (gad.Dic
 // bytecode, and executes it with the keys of globals available as global
 // variables, writing the output to out.
 func (r *Render) Render(out io.Writer, filePath string, globals gad.Dict) error {
+	return r.RenderContext(context.Background(), out, filePath, globals)
+}
+
+// RenderContext is Render bounded by ctx: its run aborted when ctx is done
+// (a deadline on a template not trusted), the error ctx's.
+func (r *Render) RenderContext(ctx context.Context, out io.Writer, filePath string, globals gad.Dict) error {
 	tree := r.workDir
 	if tree == "" {
 		tree = filepath.Dir(filePath)
@@ -393,8 +399,12 @@ func (r *Render) Render(out io.Writer, filePath string, globals gad.Dict) error 
 	if entry.ifaceCache != nil {
 		e.VM.SetInterfaceSatCache(entry.ifaceCache)
 	}
-	ret, err := e.Run(context.Background(), entry.bc)
+	ret, err := e.Run(ctx, entry.bc)
 	if err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			// aborted by its context: the context's error
+			return fmt.Errorf("render %s: %w", filePath, cerr)
+		}
 		return fmt.Errorf("render %s: %w", filePath, err)
 	}
 	// The compiled template builds a render tree and returns its root element;
