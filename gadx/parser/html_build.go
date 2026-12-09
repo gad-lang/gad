@@ -18,7 +18,7 @@ func buildHTMLNodes(raw string, base source.Pos) (gnode.Stmts, []htmlSubError) {
 	rewritten, blocks, errs := rewriteGadxBlocks(raw, base)
 	b := &htmlBuilder{src: rewritten, base: base, blocks: blocks}
 	nodes, _ := b.parseNodes(0)
-	return nodes, errs
+	return nodes, append(errs, b.errs...)
 }
 
 type htmlBuilder struct {
@@ -30,6 +30,15 @@ type htmlBuilder struct {
 	// text is laid out as written, so its whitespace is content and is kept
 	// exactly instead of being collapsed.
 	preserve int
+	// errs are the errors of its expressions, each at its position
+	errs []htmlSubError
+}
+
+// expr is the expression s at pos, its errors the builder's.
+func (b *htmlBuilder) expr(s string, pos source.Pos) gnode.Expr {
+	expr, errs := parseExprStrErr(s, pos)
+	b.errs = append(b.errs, errs...)
+	return expr
 }
 
 func (b *htmlBuilder) pos(i int) source.Pos { return b.base + source.Pos(i) }
@@ -251,11 +260,11 @@ func (b *htmlBuilder) textNode(start, end int) gnode.Stmt {
 			// `{= expr }` emits its value; a bare `{ expr }` is a control statement
 			// that runs but emits nothing (same rule as pug-style tag bodies).
 			if i+1 < e-1 && s[i+1] == '=' {
-				expr := parseExprStr(s[i+2:e-1], b.pos(i+2))
+				expr := b.expr(s[i+2:e-1], b.pos(i+2))
 				stmts = append(stmts, gnode.SMixedValue(
 					gnode.Lit("{=", b.pos(i)), gnode.Lit("}", b.pos(e-1)), expr))
 			} else {
-				expr := parseExprStr(s[i+1:e-1], b.pos(i+1))
+				expr := b.expr(s[i+1:e-1], b.pos(i+1))
 				stmts = append(stmts, gnode.SExpr(expr))
 			}
 			i = e
@@ -287,7 +296,7 @@ func (b *htmlBuilder) textNode(start, end int) gnode.Stmt {
 // to the CSS or the JS. A written value goes out verbatim like the rest, so
 // whatever it carries must already be valid in the language it lands in.
 func (b *htmlBuilder) rawTextNode(start, end int) gnode.Stmt {
-	stmts := rawTextStmts(b.src[start:end], b.pos(start))
+	stmts := rawTextStmts(b.src[start:end], b.pos(start), b.expr)
 	if len(stmts) == 0 {
 		return nil
 	}
@@ -302,7 +311,7 @@ func (b *htmlBuilder) rawTextNode(start, end int) gnode.Stmt {
 //
 // base is the source position of s[0], so every expression maps back onto the
 // original file.
-func rawTextStmts(s string, base source.Pos) gnode.Stmts {
+func rawTextStmts(s string, base source.Pos, expr func(string, source.Pos) gnode.Expr) gnode.Stmts {
 	pos := func(i int) source.Pos { return base + source.Pos(i) }
 
 	var stmts gnode.Stmts
@@ -327,11 +336,11 @@ func rawTextStmts(s string, base source.Pos) gnode.Stmts {
 		close += i + 2
 		flushLit(i)
 		if i+2 < close && s[i+2] == '=' {
-			expr := parseExprStr(s[i+3:close], pos(i+3))
+			value := expr(s[i+3:close], pos(i+3))
 			stmts = append(stmts, gnode.SMixedValue(
-				gnode.Lit("#{=", pos(i)), gnode.Lit("}#", pos(close)), expr))
+				gnode.Lit("#{=", pos(i)), gnode.Lit("}#", pos(close)), value))
 		} else {
-			stmts = append(stmts, gnode.SExpr(parseExprStr(s[i+2:close], pos(i+2))))
+			stmts = append(stmts, gnode.SExpr(expr(s[i+2:close], pos(i+2))))
 		}
 		i = close + 2
 		litStart = i
@@ -443,7 +452,7 @@ func (b *htmlBuilder) attrName(start, end int) (parts []gnode.Expr, lit string, 
 			interp = true
 			e := skipBraces(s, i)
 			flushSeg()
-			parts = append(parts, parseExprStr(s[i+1:e-1], b.pos(i+1)))
+			parts = append(parts, b.expr(s[i+1:e-1], b.pos(i+1)))
 			i = e
 			continue
 		}
@@ -476,7 +485,7 @@ func (b *htmlBuilder) attrValue(start, end int) (expr gnode.Expr, lit string, is
 		return nil, s[i:e], true, e
 	case '{':
 		e := skipBraces(s, i)
-		return parseExprStr(s[i+1:e-1], b.pos(i+1)), "", false, e
+		return b.expr(s[i+1:e-1], b.pos(i+1)), "", false, e
 	default:
 		j := i
 		for j < end && !isSpace(s[j]) && s[j] != '>' && s[j] != '/' {

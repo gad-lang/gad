@@ -20,7 +20,8 @@ func ParseFile(name string, data []byte, delim *parser.MixedDelimiter) (*parser.
 	sf := fs.AddFileData(name, -1, data)
 
 	if strings.HasSuffix(name, ".gadx") {
-		gf, err := gadxparser.NewParser(sf).ParseFile()
+		// tolerant: a file being written (`li {u.}`) still has its scope
+		gf, err := gadxparser.NewParser(sf).ParseFileTolerant()
 		if gf == nil {
 			return nil, sf, err
 		}

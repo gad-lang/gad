@@ -35,6 +35,9 @@ type Parser struct {
 	// line is kept exactly as written: its braces are content, not an
 	// interpolation, and only the whole block knows where `#{= … }#` starts.
 	rawText int
+	// tolerant goes on past an error (ParseFileTolerant): the statements read,
+	// the errors beside them.
+	tolerant bool
 }
 
 // NewParser creates a new Parser for the given source file.
@@ -85,6 +88,11 @@ func (p *Parser) Error(pos source.Pos, msg string) {
 // errorAt reports err, the error of a Gad fragment parsed at its own offset
 // (parseGadAt): each at its position in the file — the fragment's nodes are
 // in the file's coordinates —, else at pos.
+// tokenWords are the names of gad's tokens of an interpolation in its
+// messages, as the template writes them.
+var tokenWords = strings.NewReplacer("'MIXEDVALUESTART'", "'{='", "'MIXEDVALUEEND'", "'}'",
+	"'MIXEDCODESTART'", "'{'", "'MIXEDCODEEND'", "'}'")
+
 func (p *Parser) errorAt(pos source.Pos, err error) {
 	var list gadparser.ErrorList
 	if errors.As(err, &list) && len(list) > 0 {
@@ -93,11 +101,11 @@ func (p *Parser) errorAt(pos source.Pos, err error) {
 			if e.Pos.File != nil {
 				at = e.Pos.Pos()
 			}
-			p.Error(at, e.Msg)
+			p.Error(at, tokenWords.Replace(e.Msg))
 		}
 		return
 	}
-	p.Error(pos, err.Error())
+	p.Error(pos, tokenWords.Replace(err.Error()))
 }
 
 // currentComp returns the component at the top of the comp stack, or nil.
@@ -109,11 +117,19 @@ func (p *Parser) currentComp() *gadxnode.CompDecl {
 }
 
 // ParseFile parses the entire gadx source file into a File AST node.
-func (p *Parser) ParseFile() (_ *gadxnode.File, err error) {
+func (p *Parser) ParseFile() (f *gadxnode.File, err error) {
+	file := &gadxnode.File{
+		InputFile: p.scanner.SourceFile(),
+	}
 	defer func() {
 		if e := recover(); e != nil {
 			if _, ok := e.(bailout); !ok {
 				panic(e)
+			}
+			// too many errors: of a tolerant parse, what was read
+			if p.tolerant {
+				file.Comps = p.comps
+				f = file
 			}
 		}
 
@@ -121,14 +137,10 @@ func (p *Parser) ParseFile() (_ *gadxnode.File, err error) {
 		err = p.Errors.Err()
 	}()
 
-	file := &gadxnode.File{
-		InputFile: p.scanner.SourceFile(),
-	}
-
 	for p.Token.Token != gadxtoken.EOF && p.Token.Token != token.Illegal {
 		stmt := p.parseStmt()
 
-		if p.Errors.Len() > 0 {
+		if p.Errors.Len() > 0 && !p.tolerant {
 			return nil, p.Errors.Err()
 		}
 
@@ -146,6 +158,14 @@ func (p *Parser) ParseFile() (_ *gadxnode.File, err error) {
 
 	file.Comps = p.comps
 	return file, nil
+}
+
+// ParseFileTolerant is ParseFile that goes on past an error — the tools of
+// an editor (completion, symbols) on a file being written —: the statements
+// read (one in error as far as it was read) and the errors.
+func (p *Parser) ParseFileTolerant() (*gadxnode.File, error) {
+	p.tolerant = true
+	return p.ParseFile()
 }
 
 // =============================================================================
@@ -412,10 +432,14 @@ func (p *Parser) parseText() *gadxnode.TextStmt {
 		if stringData(tok, "mode", "") == "raw" {
 			parse = parseTextGadRawAt
 		}
+		// an expression that is no gad (`{= 1 + }`) is an error, never text
+		// dropped
 		stmts, err := parse(content, base)
-		if err == nil {
-			t.Stmts = stmts
+		if err != nil {
+			p.errorAt(tok.Pos, err)
+			return t
 		}
+		t.Stmts = stmts
 	}
 
 	return t
@@ -483,7 +507,7 @@ func (p *Parser) parseRawTextBlock() *gadxnode.RawTextBlockStmt {
 	if base == noBase {
 		base = rt.NodePos
 	}
-	rt.Body = rawTextStmts(text, base)
+	rt.Body = rawTextStmts(text, base, p.expr)
 	return rt
 }
 
@@ -546,7 +570,7 @@ func (p *Parser) parseRawTagBody(tag *gadxnode.TagStmt) gnode.Stmts {
 	if base == noBase {
 		base = tag.NodePos
 	}
-	stmts := rawTextStmts(dedent(lines), base)
+	stmts := rawTextStmts(dedent(lines), base, p.expr)
 	if len(stmts) == 0 {
 		return nil
 	}
@@ -651,7 +675,7 @@ func (p *Parser) parseCall() *gadxnode.CallLineStmt {
 		NodeEnd: tok.Pos + source.Pos(len(tok.Literal)),
 	}
 	for i, span := range splitCallParts(content) {
-		expr := parseExprStr(content[span.start:span.end], base+source.Pos(span.start))
+		expr := p.expr(content[span.start:span.end], base+source.Pos(span.start))
 		if i == 0 {
 			st.Callee = expr
 		} else {
@@ -847,7 +871,7 @@ func (p *Parser) parseTag() *gadxnode.TagStmt {
 		if positions, ok := tokenValuePos(tok); ok && len(positions) > 0 {
 			base = positions[0]
 		}
-		tag.Repeat = parseExprStr(stringData(tok, "value", ""), base)
+		tag.Repeat = p.expr(stringData(tok, "value", ""), base)
 	}
 
 	tag.Attributes = hoistID(tag.Attributes)
@@ -960,7 +984,7 @@ func (p *Parser) parseInlineAttribute() *gadxnode.TagAttribute {
 			Value: gnode.Str(stringData(tok, "value", ""), tok.Pos),
 		}
 		if cond := stringData(tok, "condition", ""); cond != "" {
-			attr.Condition = parseExprStr(cond, valueAt(tok, "condition"))
+			attr.Condition = p.expr(cond, valueAt(tok, "condition"))
 		}
 		return attr
 	case gadxtoken.ClassName:
@@ -970,7 +994,7 @@ func (p *Parser) parseInlineAttribute() *gadxnode.TagAttribute {
 			Value: gnode.Str(stringData(tok, "value", ""), tok.Pos),
 		}
 		if cond := stringData(tok, "condition", ""); cond != "" {
-			attr.Condition = parseExprStr(cond, valueAt(tok, "condition"))
+			attr.Condition = p.expr(cond, valueAt(tok, "condition"))
 		}
 		return attr
 	default:
@@ -988,7 +1012,7 @@ func (p *Parser) parseIf() *gadxnode.IfStmt {
 
 	s := &gadxnode.IfStmt{
 		NodePos: tok.Pos,
-		Cond:    parseExprStr(condStr, valueAt(tok, "value")),
+		Cond:    p.expr(condStr, valueAt(tok, "value")),
 	}
 
 	if p.Token.Token == gadxtoken.Indent {
@@ -1000,7 +1024,7 @@ func (p *Parser) parseIf() *gadxnode.IfStmt {
 		elseIfTok := p.Token
 		p.expect(gadxtoken.ElseIf)
 		clause := &gadxnode.ElseIfClause{
-			Cond: parseExprStr(stringData(elseIfTok, "value", ""), valueAt(elseIfTok, "value")),
+			Cond: p.expr(stringData(elseIfTok, "value", ""), valueAt(elseIfTok, "value")),
 		}
 		if p.Token.Token == gadxtoken.Indent {
 			clause.Body = p.parseBlock(s)
@@ -1027,7 +1051,7 @@ func (p *Parser) parseFor() *gadxnode.ForStmt {
 
 	s := &gadxnode.ForStmt{
 		NodePos: tok.Pos,
-		Cond:    forHeader(parseExprStr(condStr, valueAt(tok, "value"))),
+		Cond:    forHeader(p.expr(condStr, valueAt(tok, "value"))),
 	}
 
 	if p.Token.Token == gadxtoken.Indent {
@@ -1114,7 +1138,7 @@ func (p *Parser) parseAssignment() *gadxnode.AssignStmt {
 		NodePos: tok.Pos,
 		NodeEnd: tok.Pos + source.Pos(len(tok.Literal)),
 		Op:      op,
-		RHS:     parseExprStr(valueStr, valueAt(tok, "value")),
+		RHS:     p.expr(valueStr, valueAt(tok, "value")),
 	}
 
 	if x != "" {
@@ -1175,9 +1199,11 @@ func (p *Parser) parseCode() *gadxnode.CodeStmt {
 					base = positions[i] + lead
 				}
 				stmt, err := parseGadFirstStmtAt(trimmed, base, false)
-				if err == nil {
-					s.Stmts = append(s.Stmts, stmt)
+				if err != nil {
+					p.errorAt(tok.Pos, err)
+					continue
 				}
+				s.Stmts = append(s.Stmts, stmt)
 			}
 		}
 	}
@@ -1248,7 +1274,11 @@ func (p *Parser) parseInclude() *gadxnode.CodeStmt {
 		Directive: "include",
 		Args:      args,
 	}
-	if err == nil && stmts != nil {
+	if err != nil {
+		p.errorAt(tok.Pos, err)
+		return s
+	}
+	if stmts != nil {
 		// Anchor the statement keyword at the directive's `@include` (the synthetic
 		// prefix would otherwise shift it by the wrap padding).
 		if inc, ok := stmts[0].(*gnode.IncludeStmt); ok {
@@ -1534,7 +1564,7 @@ func (p *Parser) parseAttributeGroup(tok gadparser.PToken) []*gadxnode.TagAttrib
 
 	var cond gnode.Expr
 	if condStr := stringData(tok, "condition", ""); condStr != "" {
-		cond = parseExprStr(condStr, valueAt(tok, "condition"))
+		cond = p.expr(condStr, valueAt(tok, "condition"))
 	}
 
 	base := tok.Pos + 1 // byte after the opening '['
@@ -1546,7 +1576,7 @@ func (p *Parser) parseAttributeGroup(tok gadparser.PToken) []*gadxnode.TagAttrib
 
 	var attrs []*gadxnode.TagAttribute
 	for _, span := range splitAttributeEntries(inner) {
-		attr := parseAttributeEntry(inner[span.start:span.end], base+source.Pos(span.start))
+		attr := p.parseAttributeEntry(inner[span.start:span.end], base+source.Pos(span.start))
 		if attr == nil {
 			continue
 		}
@@ -1605,7 +1635,7 @@ func readQuotedAttrName(entry string, i int) (name string, end int, ok bool) {
 // parseAttributeEntry parses a single `name`, `name=value` or `name="raw"`
 // attribute from an entry slice. base is the absolute position of entry[0], so
 // the value expression maps back to the original source.
-func parseAttributeEntry(entry string, base source.Pos) *gadxnode.TagAttribute {
+func (p *Parser) parseAttributeEntry(entry string, base source.Pos) *gadxnode.TagAttribute {
 	// Skip leading whitespace, advancing base to keep positions aligned.
 	i := 0
 	for i < len(entry) && (entry[i] == ' ' || entry[i] == '\t' || entry[i] == '\n' || entry[i] == '\r') {
@@ -1620,7 +1650,7 @@ func parseAttributeEntry(entry string, base source.Pos) *gadxnode.TagAttribute {
 		if exprStr == "" {
 			return nil
 		}
-		return &gadxnode.TagAttribute{Spread: parseExprStr(exprStr, base+source.Pos(i+2))}
+		return &gadxnode.TagAttribute{Spread: p.expr(exprStr, base+source.Pos(i+2))}
 	}
 
 	var name string
@@ -1675,7 +1705,7 @@ func parseAttributeEntry(entry string, base source.Pos) *gadxnode.TagAttribute {
 		attr.IsRaw = true
 		attr.Value = gnode.Str(lit, base+source.Pos(valOffset))
 	} else if value != "" {
-		attr.Value = parseExprStr(value, base+source.Pos(valOffset))
+		attr.Value = p.expr(value, base+source.Pos(valOffset))
 	}
 	return attr
 }
@@ -2271,7 +2301,7 @@ func (p *Parser) parseCompCall() *gadxnode.CompCallStmt {
 	}
 	if callee != "" {
 		call.Name = ""
-		call.Func = parseExprStr(callee, valueAt(tok, "callee"))
+		call.Func = p.expr(callee, valueAt(tok, "callee"))
 	} else {
 		call.Func = compCallFuncExpr(name, tok.Pos)
 	}
@@ -2330,7 +2360,7 @@ func (p *Parser) parseMatch() *gadxnode.MatchStmt {
 	tok := p.Token
 	p.expect(gadxtoken.Match)
 
-	tagExpr := parseExprStr(stringData(tok, "value", ""), valueAt(tok, "value"))
+	tagExpr := p.expr(stringData(tok, "value", ""), valueAt(tok, "value"))
 	s := &gadxnode.MatchStmt{
 		NodePos: tok.Pos,
 		Tag:     tagExpr,
@@ -2344,7 +2374,7 @@ func (p *Parser) parseMatch() *gadxnode.MatchStmt {
 			caseTok := p.Token
 			p.expect(gadxtoken.Case)
 			cc := &gadxnode.CaseClause{
-				Expr: parseExprStr(stringData(caseTok, "value", ""), valueAt(caseTok, "value")),
+				Expr: p.expr(stringData(caseTok, "value", ""), valueAt(caseTok, "value")),
 			}
 			if p.Token.Token == gadxtoken.Indent {
 				cc.Body = p.parseBlock(s)
@@ -2386,7 +2416,7 @@ func (p *Parser) parseExport() *gadxnode.ExportStmt {
 		if i := strings.LastIndex(tok.Literal, valueStr); i >= 0 {
 			base = tok.Pos + source.Pos(i)
 		}
-		e.Value = parseExprStr(valueStr, base)
+		e.Value = p.expr(valueStr, base)
 	}
 	return e
 }
@@ -2410,28 +2440,70 @@ func stringData(pt gadparser.PToken, key, def string) string {
 const exprReturnPrefix = "return "
 
 func parseExprStr(s string, pos source.Pos) gnode.Expr {
+	expr, _ := parseExprStrErr(s, pos)
+	return expr
+}
+
+// parseExprStrErr is parseExprStr with the errors of s — each at its
+// position in the source —: an expression that is no gad (`1 +`) is an
+// error, its text an identifier in its place only to go on.
+func parseExprStrErr(s string, pos source.Pos) (gnode.Expr, []htmlSubError) {
 	trimmed := strings.TrimSpace(s)
 	if trimmed == "" {
-		return gnode.EIdent("", pos)
+		return gnode.EIdent("", pos), nil
 	}
 	// Map the fragment back onto the original source: pos marks where s begins,
 	// lead skips whitespace TrimSpace removed, and the "return " prefix is
 	// compensated so the expression itself lands at pos+lead.
 	base := noBase
+	lead := source.Pos(len(s) - len(strings.TrimLeft(s, " \t\r\n")))
 	if pos != source.NoPos {
-		lead := source.Pos(len(s) - len(strings.TrimLeft(s, " \t\r\n")))
 		if b := pos + lead - source.Pos(len(exprReturnPrefix)); b >= 1 {
 			base = b
 		}
 	}
 	stmt, err := parseGadFirstStmtAt(exprReturnPrefix+trimmed, base, false)
 	if err != nil {
-		return gnode.EIdent(trimmed, pos)
+		// an error at its offset in the fragment, mapped onto the source:
+		// past the "return " prefix, from where the expression begins
+		at := func(off int) source.Pos {
+			if pos == source.NoPos {
+				return pos
+			}
+			return pos + lead + source.Pos(max(0, off-len(exprReturnPrefix)))
+		}
+		return gnode.EIdent(trimmed, pos), subErrors(pos, err, at)
 	}
 	if rs, ok := stmt.(*gnode.ReturnStmt); ok && rs.Result != nil {
-		return rs.Result
+		return rs.Result, nil
 	}
-	return gnode.EIdent(trimmed, pos)
+	return gnode.EIdent(trimmed, pos), nil
+}
+
+// subErrors are the errors of a fragment of gad, each at its position: at
+// of its offset in the fragment (pos when it has none).
+func subErrors(pos source.Pos, err error, at func(off int) source.Pos) (out []htmlSubError) {
+	var list gadparser.ErrorList
+	if errors.As(err, &list) && len(list) > 0 {
+		for _, e := range list {
+			p := pos
+			if e.Pos.IsValid() {
+				p = at(e.Pos.Offset)
+			}
+			out = append(out, htmlSubError{p, tokenWords.Replace(e.Msg)})
+		}
+		return
+	}
+	return []htmlSubError{{pos, err.Error()}}
+}
+
+// expr is the expression s at pos, its errors the parser's.
+func (p *Parser) expr(s string, pos source.Pos) gnode.Expr {
+	expr, errs := parseExprStrErr(s, pos)
+	for _, e := range errs {
+		p.Error(e.pos, e.msg)
+	}
+	return expr
 }
 
 func compCallFuncExpr(name string, pos source.Pos) gnode.Expr {
