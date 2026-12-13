@@ -795,10 +795,7 @@ func (o KeyValueArray) Sort(vm *VM, less CallerObject) (_ Object, err error) {
 		}
 
 		sort.Slice(o, func(i, j int) bool {
-			args[0] = o[i]
-			args[1] = o[j]
-			ret, _ := caller.Call()
-			return !ret.IsFalsy()
+			return lessCall(caller, args, o[i], o[j], &err)
 		})
 	}
 	return o, err

@@ -1604,13 +1604,27 @@ func (o Array) Sort(vm *VM, less CallerObject) (_ Object, err error) {
 		}
 
 		sort.Slice(o, func(i, j int) bool {
-			args[0] = o[i]
-			args[1] = o[j]
-			ret, _ := caller.Call()
-			return !ret.IsFalsy()
+			return lessCall(caller, args, o[i], o[j], &err)
 		})
 	}
 	return o, err
+}
+
+// lessCall says a is less than b by the caller of a less function (args, its
+// arguments): its answer. Its first error is kept in err — no other call
+// made then —, and a call that fails or answers nothing is false: sort then
+// returns the error, never a nil answer read.
+func lessCall(caller VMCaller, args Array, a, b Object, err *error) bool {
+	if *err != nil {
+		return false
+	}
+	args[0], args[1] = a, b
+	ret, e := caller.Call()
+	if e != nil {
+		*err = e
+		return false
+	}
+	return ret != nil && !ret.IsFalsy()
 }
 
 func (o Array) SortReverse(vm *VM) (_ Object, err error) {
