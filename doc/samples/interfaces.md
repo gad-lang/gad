@@ -121,6 +121,21 @@ interface Tagged { name str; tag? int|str }
 = [3, "b", "c"]
 ```
 
+A field of a time is typed **`time.Time`**, the type of `time.now()` (the
+module's `time.time` is the constructor function, not a type); a duration is
+`time.Duration`:
+
+```gad
+interface Entry { name str; at? time.Time; ttl? time.Duration }
+fits := func(v) { try { v :: Entry; return true } catch { return false } }
+[
+    fits({name: "census", at: time.now(), ttl: 15 * time.Minute}),
+    fits({name: "census"}),                  // both optional
+    fits({name: "census", at: "2026-12-14"}), // a string is no time
+]
+= [true, true, false]
+```
+
 A `**<name>` member is a **rest capture** used with the transforming cast
 [`:>`](transform_cast_test.gad): `d :> interface { … }` coerces the source's
 class/interface-typed fields into their declared shape and gathers the keys not
@@ -689,6 +704,17 @@ example iface_nullable {
         ({name: "c"} :: Tagged).name,               // an absent tag is fine
     ]
     = [3, "b", "c"]
+}
+
+example iface_time {
+    interface Entry { name str; at? time.Time; ttl? time.Duration }
+    fits := func(v) { try { v :: Entry; return true } catch { return false } }
+    [
+        fits({name: "census", at: time.now(), ttl: 15 * time.Minute}),
+        fits({name: "census"}),                  // both optional
+        fits({name: "census", at: "2026-12-14"}), // a string is no time
+    ]
+    = [true, true, false]
 }
 
 example iface_self {

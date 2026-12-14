@@ -66,7 +66,12 @@ func newTimeModule() StdModuleData {
 			// # time module
 			// gad:samples [module,auto] stdlib/time/samples.gad
 			// ## Types
-			// Type is a type of Time Value
+			// Time is the time value type — of time.now(), time.date(…) —: the
+			// type of a field or a parameter of a time (`at? time.Time`).
+			// (time.time is its constructor function, not a type.)
+			"Time": TimeType,
+			// Type is Time by its former name, kept for compatibility: write
+			// time.Time.
 			"Type": TimeType,
 			// cdate is the calendar date value type (YYYYMMDD); a constructor.
 			"cdate": CalendarDateType,

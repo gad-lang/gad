@@ -1113,20 +1113,35 @@ func registerBuiltinModule(modType BuiltinType, spec *ModuleSpec, d StdModuleDat
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	// a type exported under two names (an alias: time.Time and time.Type) is
+	// one builtin: the second name takes the builtinType of the first, so the
+	// type keeps a single identity — two would leave the methods registered
+	// against one unfound when the type is looked up by the other
+	types := map[*BuiltinObjType]BuiltinType{}
 	for _, k := range keys {
-		t := NewBuiltinType()
+		var t BuiltinType
 		// Tie each callable member back to its module spec.
 		switch m := members[k].(type) {
 		case *BuiltinFunction:
+			t = NewBuiltinType()
 			m.Module = spec
 		case *BuiltinFunctionWithMethods:
+			t = NewBuiltinType()
 			m.Module = spec
 		case *BuiltinObjType:
+			if prev, ok := types[m]; ok {
+				t = prev
+				break
+			}
+			t = NewBuiltinType()
+			types[m] = t
 			m.Module = spec
 			// Pin the type's builtinType now so its identity (used as the method
 			// table key, see Methods.get) is stable before any init registers
 			// methods against it and before StaticBuiltins.build runs.
 			m.builtinType = t
+		default:
+			t = NewBuiltinType()
 		}
 		BuiltinsMap[name+"."+k] = t
 		BuiltinObjects[t] = members[k]

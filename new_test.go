@@ -1422,6 +1422,19 @@ func TestVMBuiltinModuleTime(t *testing.T) {
 	testExpectRun(t, `return typeName(time.now())`, nil, Str("time"))
 	// the type renders module-qualified (FullName)
 	testExpectRun(t, `return str(typeof(time.now()))`, nil, Str("‹builtin type ‹time.time› with 7 methods›"))
+	// time.Time is the type of a time (gad-lang/gad#32): the type of time.now(),
+	// time.Type by its former name, and an interface field of it takes a time
+	// and refuses anything else
+	testExpectRun(t, `return time.Time == typeof(time.now())`, nil, True)
+	testExpectRun(t, `return time.Type == time.Time`, nil, True)
+	// one builtin, not two: the alias shares the type's builtinType, so the
+	// methods registered against it (int(time)) are found by either name
+	if BuiltinsMap["time.Time"] != BuiltinsMap["time.Type"] {
+		t.Fatalf("time.Time and time.Type are two builtins")
+	}
+	testExpectRun(t, `interface I { at? time.Time }
+		fits := func(v) { try { v :: I; return true } catch { return false } }
+		return [fits({at: time.now()}), fits({at: 5}), fits({})]`, nil, Array{True, False, True})
 	// the int(time) override is registered globally (no import), converting to a
 	// Unix timestamp
 	testExpectRun(t, `d := time.date(1970, 1, 1, 0, 0, 1, 0, time.utc()); return int(d)`, nil, Int(1))

@@ -10,7 +10,9 @@
 
 ## Types
 
-Type is a type of Time Value
+Time is the time value type — of time.now(), time.date(…) —: the
+type of a field or a parameter of a time (`at? time.Time`).
+(time.time is its constructor function, not a type.)
 
 ### Weekdays
 
