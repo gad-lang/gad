@@ -12,6 +12,7 @@ package ide
 import (
 	"encoding/json"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -40,6 +41,11 @@ type Server struct {
 	// HTTPClient fetches remote files for handleFetch. Defaults to
 	// http.DefaultClient; overridable in tests.
 	HTTPClient *http.Client
+	// FS, when set (NewFS), is the workspace, read only: its files seen,
+	// nothing written nor run; Root is not used.
+	FS fs.FS
+	// Name is the workspace's name (FS's; Root's base when not set).
+	Name string
 
 	dbg *DebugManager
 }
@@ -129,6 +135,9 @@ func (s *Server) normalizeDebugFile(mainPath, engineFile string) string {
 // Handler returns the HTTP handler exposing the IDE API (and, if Static is set,
 // the bundled web app).
 func (s *Server) Handler() http.Handler {
+	if s.FS != nil {
+		return s.fsHandler()
+	}
 	mux := http.NewServeMux()
 
 	// Workspace metadata.
@@ -176,6 +185,13 @@ func (s *Server) handleWorkspace(w http.ResponseWriter, r *http.Request) {
 	compute := s.Compute
 	if compute == "" {
 		compute = "server"
+	}
+	if s.FS != nil {
+		// nothing to be done with the files
+		writeJSON(w, map[string]any{"root": "/", "name": s.Name, "openFile": "", "compute": compute, "git": false,
+			"readonly": true, "actions": map[string]bool{"create": false, "edit": false, "rename": false, "move": false,
+				"delete": false, "import": false}})
+		return
 	}
 	writeJSON(w, map[string]any{
 		"root":     s.Root,

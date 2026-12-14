@@ -24,6 +24,10 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, doc)
 	case http.MethodPut:
+		if s.FS != nil {
+			writeError(w, http.StatusForbidden, errReadOnly)
+			return
+		}
 		var doc map[string]any
 		if err := decodeBody(r, &doc); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid JSON body")
@@ -43,11 +47,11 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 // keys plus an `ide` key sourced from ide.yaml (falling back to a legacy `ide`
 // key already present in gad.yaml).
 func (s *Server) readMergedConfig() (map[string]any, error) {
-	doc, err := readConfig(gadconfig.File(s.Root))
+	doc, err := s.readConfigFile(gadconfig.File(s.Root))
 	if err != nil {
 		return nil, err
 	}
-	ide, err := readConfig(gadconfig.IDEFile(s.Root))
+	ide, err := s.readConfigFile(gadconfig.IDEFile(s.Root))
 	if err != nil {
 		return nil, err
 	}
@@ -101,6 +105,11 @@ func readConfig(path string) (map[string]any, error) {
 		}
 		return nil, err
 	}
+	return parseConfig(data)
+}
+
+// parseConfig is the YAML document data.
+func parseConfig(data []byte) (map[string]any, error) {
 	doc := map[string]any{}
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return nil, err

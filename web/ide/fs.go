@@ -38,9 +38,11 @@ func (s *Server) rel(abs string) string {
 
 // treeNode is one entry in the workspace file tree.
 type treeNode struct {
-	Name     string      `json:"name"`
-	Path     string      `json:"path"`
-	Dir      bool        `json:"dir"`
+	Name string `json:"name"`
+	Path string `json:"path"`
+	Dir  bool   `json:"dir"`
+	// Layer is the layer of a file of a layered workspace (Layered)
+	Layer    string      `json:"layer,omitempty"`
 	Children []*treeNode `json:"children,omitempty"`
 }
 

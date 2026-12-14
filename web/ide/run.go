@@ -76,7 +76,7 @@ func buildModuleMap(workdir string, sourceType gad.SourceKind, disabled []string
 // not set. Mirrors the CLI's loadTemplateConfig (cmd/gad/cmd.go).
 func (s *Server) templateDelimiter() parser.MixedDelimiter {
 	delim := parser.DefaultMixedDelimiter
-	doc, err := readConfig(gadconfig.File(s.Root))
+	doc, err := s.readConfigFile(gadconfig.File(s.Root))
 	if err != nil {
 		return delim
 	}
@@ -258,7 +258,7 @@ func (s *Server) transpileOptions(req transpileRequest) *node.TranspileOptions {
 	opts := gad.TranspileOptions() // defaults
 
 	// Workspace config: transpile.{rawStrFuncStart,rawStrFuncEnd,writeFunc}.
-	if doc, err := readConfig(gadconfig.File(s.Root)); err == nil {
+	if doc, err := s.readConfigFile(gadconfig.File(s.Root)); err == nil {
 		if cfg, ok := doc["transpile"].(map[string]any); ok {
 			if v, ok := cfg["rawStrFuncStart"].(string); ok {
 				opts.RawStrFuncStart = v
