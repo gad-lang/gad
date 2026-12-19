@@ -316,6 +316,17 @@ func (vm *VM) Charge(n int64) bool {
 	return false
 }
 
+// Allocated is what the run of the VM's tree charged of its quota of
+// allocation so far (RunOpts.MaxAlloc; 0 without one) — after the run, what
+// it charged in all. It is safe to call this method from another goroutine.
+func (vm *VM) Allocated() int64 {
+	r := vm.pool.root
+	if r == nil {
+		r = vm
+	}
+	return atomic.LoadInt64(&r.allocUsed)
+}
+
 // abortErr is the error of a run aborted: its quota of allocation spent
 // (ErrAllocLimit), else ErrVMAborted.
 func (vm *VM) abortErr() error {

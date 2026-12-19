@@ -113,3 +113,24 @@ func TestVMAllocLimitRunAgain(t *testing.T) {
 		t.Fatalf("again: %v %v", ret, err)
 	}
 }
+
+// Allocated is what the run charged: within its quota, after it; none
+// without a quota.
+func TestVMAllocated(t *testing.T) {
+	bi := NewBuiltins()
+	res, err := Compile(NewSymbolTable(bi.NameSet), []byte(`s := ""; for i in 0..9 { s += "xxxxxxxx" }; return len(s)`), DefaultCompileOptions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm := NewVM(bi.Build(), res.BC())
+	if _, err := vm.RunOpts(&RunOpts{MaxAlloc: 1 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	// the texts made: 8, 16, … 80 bytes
+	if n := vm.Allocated(); n < 440 || n > 1<<20 {
+		t.Errorf("allocated %d", n)
+	}
+	if _, err := vm.RunOpts(&RunOpts{}); err != nil || vm.Allocated() != 0 {
+		t.Errorf("no quota: %d %v", vm.Allocated(), err)
+	}
+}

@@ -510,6 +510,10 @@ error: the run answers `ErrAllocLimit`). Without a quota it always reports
 `true`; it is safe from another goroutine. A size beyond what can be counted
 is refused, never added.
 
+`VM.Allocated()` is what the run charged so far — after it, in all: an
+application that runs many scripts shares one budget among them by giving
+each the part left (`MaxAlloc`) and taking back what it did not use.
+
 A Go function that does not charge is not counted: give the scripts not
 trusted only the functions that do, or whose results are as small as their
 arguments.
