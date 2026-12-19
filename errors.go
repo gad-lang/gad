@@ -24,6 +24,11 @@ var (
 	// ErrVMAborted represents a VM aborted error.
 	ErrVMAborted = &Error{Name: "VMAbortedError"}
 
+	// ErrAllocLimit is the error of a run whose quota of allocation
+	// (RunOpts.MaxAlloc) was spent: the run aborted, not caught by the
+	// script's try/catch.
+	ErrAllocLimit = &Error{Name: "AllocLimitError"}
+
 	// ErrWrongNumArguments represents a wrong number of arguments error.
 	ErrWrongNumArguments = &Error{Name: "WrongNumberOfArgumentsError"}
 

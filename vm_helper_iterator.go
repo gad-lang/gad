@@ -155,6 +155,11 @@ func Iterate(vm *VM, it Iterator, init func(state *IteratorState) error, cb func
 		}
 	}
 	for err == nil && state.Mode != IteratorStateModeDone {
+		// the quota of allocation: a step made in Go is charged as an entry
+		// (the builtin may keep it: collect, toArray, map…)
+		if vm != nil && vm.allocOn && !vm.Charge(2*slotSize) {
+			return ErrAllocLimit
+		}
 		if state.Mode != IteratorStateModeContinue {
 			if err = cb(&state.Entry); err != nil {
 				return
@@ -190,6 +195,10 @@ func CollectCb(vm *VM, o Object, na *NamedArgs, cb func(e *KeyValue, i *Int) Obj
 		)
 
 		if l > 0 {
+			// the quota of allocation: the array, before it is made
+			if vm != nil && !vm.chargeTimes(slotSize, int64(l)) {
+				return nil, ErrAllocLimit
+			}
 			values = make(Array, l)
 			state, err = it.Start(vm)
 			for err == nil && state.Mode != IteratorStateModeDone {
@@ -202,6 +211,9 @@ func CollectCb(vm *VM, o Object, na *NamedArgs, cb func(e *KeyValue, i *Int) Obj
 		} else {
 			state, err = it.Start(vm)
 			for err == nil && state.Mode != IteratorStateModeDone {
+				if vm != nil && vm.allocOn && !vm.Charge(slotSize) {
+					return nil, ErrAllocLimit
+				}
 				if state.Mode != IteratorStateModeContinue {
 					values = append(values, cb(&state.Entry, &i))
 				}

@@ -48,6 +48,9 @@ VMLoop:
 			value, err := vm.callBinaryOp(tok, left, right)
 
 			if err == nil {
+				if vm.allocOn {
+					vm.chargeGrowth(left, value)
+				}
 				vm.stack[vm.sp-2] = value
 				vm.sp--
 				vm.stack[vm.sp] = nil
@@ -200,6 +203,9 @@ VMLoop:
 			value, err := vm.callSelfAssignOp(tok, left, right)
 
 			if err == nil {
+				if vm.allocOn {
+					vm.chargeGrowth(left, value)
+				}
 				vm.stack[vm.sp-2] = value
 				vm.sp--
 				vm.stack[vm.sp] = nil
@@ -226,8 +232,12 @@ VMLoop:
 			n := int(vm.curInsts[vm.ip+2])
 			tp := vm.sp - 1 - n
 			rhs := Array(vm.stack[tp+1 : vm.sp])
-			value, err := vm.callSelfAssignOp(tok, vm.stack[tp], rhs)
+			target := vm.stack[tp]
+			value, err := vm.callSelfAssignOp(tok, target, rhs)
 			if err == nil {
+				if vm.allocOn {
+					vm.chargeGrowth(target, value)
+				}
 				for i := tp + 1; i < vm.sp; i++ {
 					vm.stack[i] = nil
 				}
@@ -528,6 +538,9 @@ VMLoop:
 			vm.stack[vm.sp] = nil
 		case OpArray:
 			numItems := int(vm.curInsts[vm.ip+2]) | int(vm.curInsts[vm.ip+1])<<8
+			if vm.allocOn {
+				vm.Charge(int64(numItems) * slotSize)
+			}
 			arr := make(Array, numItems)
 			copy(arr, vm.stack[vm.sp-numItems:vm.sp])
 			vm.sp -= numItems
@@ -647,6 +660,9 @@ VMLoop:
 			vm.ip += 2
 		case OpDict:
 			numItems := int(vm.curInsts[vm.ip+2]) | int(vm.curInsts[vm.ip+1])<<8
+			if vm.allocOn {
+				vm.Charge(int64(numItems) * slotSize)
+			}
 			kv := make(Dict)
 
 			for i := vm.sp - numItems; i < vm.sp; i += 2 {
@@ -686,6 +702,9 @@ VMLoop:
 				arr      = make(KeyValueArray, 0)
 				err      error
 			)
+			if vm.allocOn {
+				vm.Charge(int64(numItems) * 2 * slotSize)
+			}
 
 			for _, v := range vm.stack[vm.sp-numItems : vm.sp] {
 				if err = arr.Append(vm, v); err != nil {
@@ -752,6 +771,15 @@ VMLoop:
 			target := vm.stack[vm.sp-2]
 			if is, _ := target.(IndexSetter); is != nil {
 				index := vm.stack[vm.sp-1]
+				if vm.allocOn {
+					// a key new to a dict: its slots
+					if d, ok := target.(Dict); ok {
+						k := index.ToString()
+						if _, has := d[k]; !has {
+							vm.Charge(2*slotSize + int64(len(k)))
+						}
+					}
+				}
 
 				// Delegate to a stored property's setter when present; otherwise
 				// (or for opt-out containers) perform a plain index set.
@@ -1111,5 +1139,5 @@ VMLoop:
 			return
 		}
 	}
-	vm.err = ErrVMAborted
+	vm.err = vm.abortErr()
 }

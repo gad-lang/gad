@@ -810,7 +810,7 @@ var BuiltinObjects = BuiltinObjectsMap{
 	},
 	BuiltinRepeat: &BuiltinFunction{
 		FuncName: "repeat",
-		Value:    funcPOiROe(BuiltinRepeatFunc),
+		Value:    chargedRepeat(funcPOiROe(BuiltinRepeatFunc)),
 	},
 	BuiltinContains: &BuiltinFunction{
 		FuncName: "contains",

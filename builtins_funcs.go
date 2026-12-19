@@ -1899,6 +1899,9 @@ func BuiltinToArrayFunc(c Call) (_ Object, err error) {
 			if i == 0 {
 				arr = t
 			} else {
+				if c.VM != nil && !c.VM.chargeTimes(slotSize, int64(len(t))) {
+					return ErrAllocLimit
+				}
 				arr = append(arr, t...)
 			}
 		default:

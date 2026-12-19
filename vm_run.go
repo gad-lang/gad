@@ -48,6 +48,14 @@ type RunOpts struct {
 	Env *Env
 	// Flags are per-run VM options (see RunFlags).
 	Flags RunFlags
+	// MaxAlloc is the bytes a run may allocate, all of them — what was freed
+	// counts too —, of the whole tree of VMs of the run (a function called
+	// from Go, a method of a class); 0, no limit. Exceeded: the run aborted,
+	// ErrAllocLimit (not caught by the script's try/catch). An estimate: 16
+	// bytes a slot of an Object, the length of a text; charged where the
+	// collections and texts grow and before the builtins of a size allocate
+	// (repeat, strings.repeat…); a Go function charges by VM.Charge.
+	MaxAlloc int64
 	// ReadFile, when set, is how the builtins read a file (gad.parseFile):
 	// the program's roots (gad-lang/gad#30: importers.FileSystem), a file
 	// outside them refused. Nil: from disk as it is (a script of the CLI).

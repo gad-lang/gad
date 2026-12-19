@@ -227,7 +227,7 @@ func newStringsModule() StdModuleData {
 		// - If (len(s) * count) overflows, it panics.
 		"repeat": &BuiltinFunction{
 			FuncName: "repeat",
-			Value:    funcPsiRO(stringsRepeatFunc),
+			Value:    chargedRepeat(funcPsiRO(stringsRepeatFunc)),
 		},
 		// gad:doc
 		// replace(s str, old str, new str, n int) <str>
@@ -697,6 +697,10 @@ func stringsPad(c Call, left bool) (Object, error) {
 	diff := padLen - len(s)
 	if diff <= 0 {
 		return Str(s), nil
+	}
+	// the quota of allocation: the padded text, before it is made
+	if c.VM != nil && !c.VM.chargeTimes(int64(padLen), 2) {
+		return Nil, ErrAllocLimit
 	}
 	padWith := " "
 	if size > 2 {

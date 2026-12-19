@@ -28,7 +28,15 @@ type VM struct {
 	abort int64
 	// killed: aborted for good (Kill) — no run of it, nor of a VM forked of
 	// its tree, clears it
-	killed       int64
+	killed int64
+	// allocOn says the run has a quota of allocation (RunOpts.MaxAlloc, its
+	// root's): the points that allocate charge it (Charge)
+	allocOn bool
+	// the quota of the tree's run, at its root: its limit, what was charged,
+	// whether it was exceeded
+	allocLimit   int64
+	allocUsed    int64
+	allocOver    int32
 	sp           int
 	ip           int
 	curInsts     []byte
@@ -277,6 +285,42 @@ func (vm *VM) Kill() {
 	vm.Abort()
 }
 
+// Charge takes n bytes of the quota of allocation of the run (RunOpts.MaxAlloc,
+// of the whole tree of VMs: its root's), before a builtin or a Go function
+// allocates them — or after, when they are allocated already. It reports
+// false when the quota is spent: the run is aborted then (ErrAllocLimit, not
+// caught by the script's try/catch) and the caller returns ErrAllocLimit. No
+// quota: always true. It is safe to call this method from another goroutine.
+func (vm *VM) Charge(n int64) bool {
+	if !vm.allocOn || n <= 0 {
+		return true
+	}
+	r := vm.pool.root
+	if r == nil {
+		r = vm
+	}
+	if atomic.AddInt64(&r.allocUsed, n) <= r.allocLimit {
+		return true
+	}
+	atomic.StoreInt32(&r.allocOver, 1)
+	r.Abort()
+	vm.Abort()
+	return false
+}
+
+// abortErr is the error of a run aborted: its quota of allocation spent
+// (ErrAllocLimit), else ErrVMAborted.
+func (vm *VM) abortErr() error {
+	r := vm.pool.root
+	if r == nil {
+		r = vm
+	}
+	if atomic.LoadInt32(&r.allocOver) == 1 {
+		return ErrAllocLimit
+	}
+	return ErrVMAborted
+}
+
 // Killed reports whether the VM, or the root of its tree, was killed (Kill).
 func (vm *VM) Killed() bool {
 	if atomic.LoadInt64(&vm.killed) == 1 {
@@ -354,6 +398,17 @@ func (vm *VM) init(opts *RunOpts) error {
 	vm.Setup(SetupOpts{})
 
 	vm.runFlags = opts.Flags
+	if r := vm.pool.root; r == nil || r == vm {
+		// the quota of the run: a run of the root starts it again (a run in
+		// a run, a call from Go while it runs, goes on with it)
+		if !vm.running {
+			vm.allocLimit, vm.allocOn = opts.MaxAlloc, opts.MaxAlloc > 0
+			atomic.StoreInt64(&vm.allocUsed, 0)
+			atomic.StoreInt32(&vm.allocOver, 0)
+		}
+	} else {
+		vm.allocOn = r.allocOn
+	}
 	vm.readFile = opts.ReadFile
 	if vm.readFile == nil && vm.pool.root != nil && vm.pool.root != vm {
 		// a VM of a run (a function invoked, a goroutine): the run's files
@@ -447,6 +502,11 @@ func (vm *VM) initAndRun(opts *RunOpts) (_ Object, err error) {
 	}
 
 	if vm.err != nil {
+		// the quota spent: that, whatever the error the abort met (a builtin's
+		// call wraps it)
+		if vm.allocOn && vm.abortErr() == ErrAllocLimit {
+			return nil, ErrAllocLimit
+		}
 		return nil, vm.err
 	}
 
@@ -1857,6 +1917,8 @@ func (v *vmPool) _acquire(vm *VM, cf *CompiledFunction) *VM {
 	}
 	// a VM of the sync pool: no kill of its last tree (its root's is read)
 	atomic.StoreInt64(&vm.killed, 0)
+	// the root's quota of allocation (charged at the root)
+	vm.allocOn = v.root.allocOn
 	vm.noPanic = v.root.noPanic
 	vm.SetupOpts = v.root.SetupOpts
 	vm.ObjectToWriter = v.root.ObjectToWriter

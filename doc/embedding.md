@@ -415,10 +415,9 @@ When writing Go functions, methods or object types, mind the
 operator operands may be backed by the VM stack, so mutating or retaining them
 without copying can corrupt unrelated data.
 
-Gad does not impose allocation limits and relies on Go's garbage collector. To
-run untrusted scripts, disable risky builtins/modules before compilation (the
-CLI's `-safe` and `-disabled-modules` flags do this) and run inside whatever
-sandbox your application provides. Compilation is deterministic, and bytecode
+To run untrusted scripts, disable risky builtins/modules before compilation
+(the CLI's `-safe` and `-disabled-modules` flags do this) and run inside
+whatever sandbox your application provides. Compilation is deterministic, and bytecode
 can be serialized for transport and executed later.
 
 To bound execution time — the main defense against infinite loops and runaway
@@ -426,6 +425,37 @@ scripts — run under a cancellable context: `Eval.RunScript(ctx, …)` for a wh
 script, or `Invoker.WithContext(ctx)` for a single call (see
 [Calling gad functions from Go](#calling-gad-functions-from-go)). A cancelled
 context aborts the VM tree at the next instruction.
+
+To bound memory, give the run a quota of allocation — the bytes it may
+allocate, all of them (what was freed counts too), of its whole tree of VMs:
+
+```go
+ret, err := vm.RunOpts(&gad.RunOpts{MaxAlloc: 32 << 20}) // 32 MiB
+if err == gad.ErrAllocLimit {
+	// the quota was spent: the run aborted
+}
+```
+
+It is an estimate — 16 bytes a slot of an `Object`, the length of a text —
+charged where the collections and the texts grow (`OpArray`, `OpDict`, `+`,
+`+=`, a key new to a dict, the steps of an iteration made in Go: `collect`,
+`toArray`, `map`…) and before the builtins of a size allocate (`repeat`,
+`strings.repeat`, `strings.padLeft`/`padRight`): it bounds the order of
+magnitude, not the exact byte. `ErrAllocLimit` is not caught by the script's
+`try`/`catch`. A Go function that allocates by its arguments charges before
+it does, by `VM.Charge`:
+
+```go
+func(c gad.Call) (gad.Object, error) {
+	n, _ := gad.ToGoInt(c.Args.Get(0))
+	if !c.VM.Charge(int64(n) * 16) {
+		return nil, gad.ErrAllocLimit
+	}
+	return make(gad.Array, n), nil
+}
+```
+
+Without a quota (`MaxAlloc` 0) nothing is charged: the VM's loop is as fast.
 
 ## See also
 
