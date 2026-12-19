@@ -299,8 +299,16 @@ func (vm *VM) Charge(n int64) bool {
 	if r == nil {
 		r = vm
 	}
-	if atomic.AddInt64(&r.allocUsed, n) <= r.allocLimit {
-		return true
+	// saturating: n beyond what is left is refused, never added (no
+	// overflow of the sum)
+	for {
+		cur := atomic.LoadInt64(&r.allocUsed)
+		if n > r.allocLimit-cur {
+			break
+		}
+		if atomic.CompareAndSwapInt64(&r.allocUsed, cur, cur+n) {
+			return true
+		}
 	}
 	atomic.StoreInt32(&r.allocOver, 1)
 	r.Abort()

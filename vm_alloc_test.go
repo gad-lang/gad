@@ -53,6 +53,9 @@ func TestVMAllocLimit(t *testing.T) {
 		{"toArray", `return toArray(0..1000000000)`},
 		{"caught", `try { s := ""; for { s += "xxxxxxxxxxxxxxxx" } } catch e { return "caught" }`},
 		{"in a function", `f := func() { a := []; for { a += 1 } }; f()`},
+		{"a dict grown in place", `d := {}; i := 0; for { d += {[str(i)]: i}; i++ }`},
+		{"an array copied", `a := [1, 2, 3, 4, 5, 6, 7, 8]; for { b := a + a }`},
+		{"a size beyond counting", `return repeat([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17], 9223372036854775807)`},
 		{"in a callback of a builtin", `return collect(map(0..100000000, func(i) { return [i, i] }))`},
 	} {
 		start := time.Now()

@@ -426,36 +426,99 @@ script, or `Invoker.WithContext(ctx)` for a single call (see
 [Calling gad functions from Go](#calling-gad-functions-from-go)). A cancelled
 context aborts the VM tree at the next instruction.
 
-To bound memory, give the run a quota of allocation — the bytes it may
-allocate, all of them (what was freed counts too), of its whole tree of VMs:
+To bound memory, give the run a quota of allocation (see
+[Bounding memory](#bounding-memory-the-quota-of-allocation)).
+
+## Bounding memory: the quota of allocation
+
+A deadline stops a script that runs too long, but not one that allocates
+too much: `[0 for i in 0..1e9]` or `strings.repeat("x", 1e10)` can exhaust
+the process before the deadline comes. Go measures the memory of the whole
+process only, so gad counts, per run, the bytes the script allocates, and
+aborts the run once its quota is spent.
+
+### Setting a quota
 
 ```go
 ret, err := vm.RunOpts(&gad.RunOpts{MaxAlloc: 32 << 20}) // 32 MiB
-if err == gad.ErrAllocLimit {
-	// the quota was spent: the run aborted
+switch {
+case err == gad.ErrAllocLimit:
+	// the quota was spent: the run was aborted
+case err != nil:
+	// another error of the script
 }
 ```
 
-It is an estimate — 16 bytes a slot of an `Object`, the length of a text —
-charged where the collections and the texts grow (`OpArray`, `OpDict`, `+`,
-`+=`, a key new to a dict, the steps of an iteration made in Go: `collect`,
-`toArray`, `map`…) and before the builtins of a size allocate (`repeat`,
-`strings.repeat`, `strings.padLeft`/`padRight`): it bounds the order of
-magnitude, not the exact byte. `ErrAllocLimit` is not caught by the script's
-`try`/`catch`. A Go function that allocates by its arguments charges before
-it does, by `VM.Charge`:
+- `RunOpts.MaxAlloc` is the bytes the run may allocate, **all of them**: what
+  the garbage collector already freed counts too. It bounds the work of
+  allocation, not the memory alive at a time. `0` (the default) is no quota.
+- The quota is of the **whole tree of VMs** of the run: a function called from
+  Go, a method of a class, a callback a builtin calls (`map`, `filter`…) all
+  charge the quota of the root.
+- Each run of the root starts it again: a VM whose quota was spent runs again
+  with a fresh one. A run inside a run (a Go function calling back into the
+  VM while it runs) goes on with the quota of the run it is in.
+- Spent, the run answers `ErrAllocLimit`, whatever error the abort met on its
+  way (a builtin's call wraps it, the run still answers `ErrAllocLimit`).
+- `ErrAllocLimit` is **not caught** by the script's `try`/`catch`, as an abort
+  is not: a script cannot swallow it and go on.
+
+Combine it with a deadline — `Eval.RunScript(ctx, …)`, `Invoker.WithContext`,
+or `time.AfterFunc(d, vm.Kill)` — so that neither the time nor the memory of a
+script not trusted is unbounded.
+
+### What is charged
+
+The quota is an estimate: **16 bytes a slot** of an `Object` (an element of an
+array, a value of a dict — 32 for a key and its value) and **the length** of a
+text or of bytes. It bounds the order of magnitude, not the exact byte.
+
+| Where | Charged |
+|---|---|
+| an array, a dict, a key-value array written (`[a, b]`, `{k: v}`) | their slots |
+| `a + b`, `s += t` on texts or bytes | the whole result (a new text is made, its bytes copied) |
+| `a + b` on collections (a new one) | the whole result |
+| `a += v`, `a ++= …`, `d += {…}` (changed in place) | what it grew |
+| `d[k] = v`, a key new to a dict | the key and its slots |
+| a step of an iteration a builtin makes in Go (`collect`, `toArray`, `map`, `filter`, `each`…) | an entry (it may be kept) |
+| an array a builtin makes of a known length (`values`…) | its slots, **before** it is made |
+| `repeat`, `strings.repeat`, `strings.padLeft`, `strings.padRight` | the result, **before** it is made |
+
+The builtins that make a result by a size charge before they allocate: the
+peak never happens. A loop of the script (`for`) is charged by what it makes,
+not by its steps.
+
+### Charging from Go
+
+A Go function given to a script allocates outside the VM: it charges the
+quota by `VM.Charge` — before it allocates when its arguments say the size,
+after when it cannot know it before:
 
 ```go
-func(c gad.Call) (gad.Object, error) {
+gad.NewFunction("zeros", func(c gad.Call) (gad.Object, error) {
 	n, _ := gad.ToGoInt(c.Args.Get(0))
 	if !c.VM.Charge(int64(n) * 16) {
 		return nil, gad.ErrAllocLimit
 	}
 	return make(gad.Array, n), nil
-}
+})
 ```
 
-Without a quota (`MaxAlloc` 0) nothing is charged: the VM's loop is as fast.
+`Charge(n)` reports whether the quota had room for `n` more bytes. When it has
+not, the run is aborted, and the function returns `ErrAllocLimit` (or any
+error: the run answers `ErrAllocLimit`). Without a quota it always reports
+`true`; it is safe from another goroutine. A size beyond what can be counted
+is refused, never added.
+
+A Go function that does not charge is not counted: give the scripts not
+trusted only the functions that do, or whose results are as small as their
+arguments.
+
+### Cost
+
+Without a quota nothing is charged: a field tested at the points that
+allocate, never per instruction — the VM's loop is as fast (the `VMFib`
+benchmark). With one, an atomic operation per allocation counted.
 
 ## See also
 

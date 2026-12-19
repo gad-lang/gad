@@ -1,6 +1,9 @@
 package gad
 
-import "math"
+import (
+	"math"
+	"reflect"
+)
 
 // The quota of allocation of a run (RunOpts.MaxAlloc, VM.Charge): an
 // estimate of the bytes made, where the collections and the texts grow.
@@ -46,21 +49,40 @@ func allocSize(o Object) int64 {
 	return 0
 }
 
-// chargeGrowth charges what an operation made (its result: "a" + "b",
-// arr += v): a text all of it — a new one is made, its bytes copied —, a
-// collection what it grew of left (appended in place), all of it when it is
-// of another kind.
-func (vm *VM) chargeGrowth(left, result Object) {
+// chargeGrowth charges what an operation made — its result ("a" + "b",
+// a + b, arr += v, d += {…}) of left, whose size was before (allocSize, read
+// before the operation: a collection changed in place is left itself): a
+// text all of it — a new one is made, its bytes copied —; a collection
+// changed in place (the same storage as left) what it grew; a new one all
+// of it.
+func (vm *VM) chargeGrowth(before int64, left, result Object) {
 	n := allocSize(result)
 	if n == 0 {
 		return
 	}
-	if k := allocKind(result); k > 2 && k == allocKind(left) {
-		n -= allocSize(left)
+	if sameStorage(left, result) {
+		n -= before
 	}
 	if n > 0 {
 		vm.Charge(n)
 	}
+}
+
+// sameStorage says result is left changed in place: an array appended to
+// in its capacity (the same first element), the same dict or key-value array.
+func sameStorage(left, result Object) bool {
+	switch r := result.(type) {
+	case Array:
+		l, ok := left.(Array)
+		return ok && len(l) > 0 && len(r) > 0 && &l[0] == &r[0]
+	case Dict:
+		l, ok := left.(Dict)
+		return ok && l != nil && r != nil && reflect.ValueOf(l).UnsafePointer() == reflect.ValueOf(r).UnsafePointer()
+	case KeyValueArray:
+		l, ok := left.(KeyValueArray)
+		return ok && len(l) > 0 && len(r) > 0 && &l[0] == &r[0]
+	}
+	return false
 }
 
 // chargeTimes charges size times count (saturated: no overflow); false,
@@ -70,6 +92,7 @@ func (vm *VM) chargeTimes(size, count int64) bool {
 		return true
 	}
 	if size > math.MaxInt64/count {
+		// more than can be counted: never within a quota
 		return vm.Charge(math.MaxInt64)
 	}
 	return vm.Charge(size * count)

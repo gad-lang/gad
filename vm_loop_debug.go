@@ -53,11 +53,15 @@ VMLoop:
 			tok := token.Token(vm.curInsts[vm.ip+1])
 			left, right := vm.stack[vm.sp-2], vm.stack[vm.sp-1]
 
+			var before int64
+			if vm.allocOn {
+				before = allocSize(left)
+			}
 			value, err := vm.callBinaryOp(tok, left, right)
 
 			if err == nil {
 				if vm.allocOn {
-					vm.chargeGrowth(left, value)
+					vm.chargeGrowth(before, left, value)
 				}
 				vm.stack[vm.sp-2] = value
 				vm.sp--
@@ -208,11 +212,15 @@ VMLoop:
 			tok := token.Token(vm.curInsts[vm.ip+1])
 			left, right := vm.stack[vm.sp-2], vm.stack[vm.sp-1]
 
+			var before int64
+			if vm.allocOn {
+				before = allocSize(left)
+			}
 			value, err := vm.callSelfAssignOp(tok, left, right)
 
 			if err == nil {
 				if vm.allocOn {
-					vm.chargeGrowth(left, value)
+					vm.chargeGrowth(before, left, value)
 				}
 				vm.stack[vm.sp-2] = value
 				vm.sp--
@@ -241,10 +249,14 @@ VMLoop:
 			tp := vm.sp - 1 - n
 			rhs := Array(vm.stack[tp+1 : vm.sp])
 			target := vm.stack[tp]
+			var before int64
+			if vm.allocOn {
+				before = allocSize(target)
+			}
 			value, err := vm.callSelfAssignOp(tok, target, rhs)
 			if err == nil {
 				if vm.allocOn {
-					vm.chargeGrowth(target, value)
+					vm.chargeGrowth(before, target, value)
 				}
 				for i := tp + 1; i < vm.sp; i++ {
 					vm.stack[i] = nil
