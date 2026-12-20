@@ -46,6 +46,9 @@ type Server struct {
 	FS fs.FS
 	// Name is the workspace's name (FS's; Root's base when not set).
 	Name string
+	// Base, when set, are files beneath the workspace, read only, seen in
+	// its tree under BasePrefix and copied to it (base.go).
+	Base *Base
 
 	dbg *DebugManager
 }
@@ -175,6 +178,9 @@ func (s *Server) Handler() http.Handler {
 
 	if s.Static != "" {
 		mux.Handle("/", spaFileServer(s.Static))
+	}
+	if s.Base != nil {
+		return withCORS(s.withBase(mux))
 	}
 	return withCORS(mux)
 }

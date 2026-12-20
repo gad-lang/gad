@@ -42,8 +42,27 @@ type treeNode struct {
 	Path string `json:"path"`
 	Dir  bool   `json:"dir"`
 	// Layer is the layer of a file of a layered workspace (Layered)
-	Layer    string      `json:"layer,omitempty"`
-	Children []*treeNode `json:"children,omitempty"`
+	Layer string `json:"layer,omitempty"`
+	// ReadOnly: of the base (Server.Base), never written
+	ReadOnly bool `json:"readonly,omitempty"`
+	// Overridden: a file of the base the workspace has one over
+	Overridden bool `json:"overridden,omitempty"`
+	// Overrides is the layer of the base a file of the workspace overrides
+	// ("" none); Mark, Base.Mark's of it
+	Overrides string      `json:"overrides,omitempty"`
+	Mark      string      `json:"mark,omitempty"`
+	Children  []*treeNode `json:"children,omitempty"`
+}
+
+// sortTree sorts the children of node: the folders first, then by name.
+func sortTree(node *treeNode) {
+	sort.Slice(node.Children, func(i, j int) bool {
+		a, b := node.Children[i], node.Children[j]
+		if a.Dir != b.Dir {
+			return a.Dir
+		}
+		return a.Name < b.Name
+	})
 }
 
 // handleTree returns the workspace file tree. Build/vendor directories are
