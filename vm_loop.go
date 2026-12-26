@@ -435,7 +435,7 @@ VMLoop:
 			vm.curInsts = vm.curFrame.fn.Instructions
 		case OpGetBuiltin:
 			builtinIndex := BuiltinType(int(vm.curInsts[vm.ip+2]) | int(vm.curInsts[vm.ip+1])<<8)
-			vm.stack[vm.sp] = vm.Builtins.builtins.Objects[builtinIndex]
+			vm.stack[vm.sp] = vm.Builtins.builtins.Get(builtinIndex)
 			vm.sp++
 			vm.ip += 2
 		case OpClosure:

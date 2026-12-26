@@ -369,12 +369,22 @@ var (
 	// must be the last statically-numbered builtin so dynamic types never reuse a
 	// static slot.
 	lastBuiltinType = BuiltinEnd_ - 1
-	lastBuiltinMux  = sync.Mutex{}
+	// instanceTop is the highest id a Builtins gave one of its own (Set): a
+	// type registered after it (NewBuiltinType) takes one above it, never one
+	// a Builtins uses.
+	instanceTop    BuiltinType
+	lastBuiltinMux = sync.Mutex{}
 )
 
+// NewBuiltinType is the id of a builtin registered for the process (a type
+// or a module's member, in BuiltinObjects): above the builtins of the
+// process and those any Builtins gave its own.
 func NewBuiltinType() (t BuiltinType) {
 	lastBuiltinMux.Lock()
 	defer lastBuiltinMux.Unlock()
+	if instanceTop > lastBuiltinType {
+		lastBuiltinType = instanceTop
+	}
 	lastBuiltinType++
 	t = lastBuiltinType
 	return t
@@ -575,11 +585,14 @@ type Builtins struct {
 	Objects BuiltinObjectsMap
 	NameSet BuiltinsNameSet
 	last    BuiltinType
+	// own: Objects and NameSet are its own (copied of the process's at its
+	// first Set), never the process's written
 	// objects is a slice mirror of Objects indexed by BuiltinType, covering the
 	// core builtins registered by Build time. It is a read cache so hot lookups
 	// (Get / GetSymbolValue ScopeBuiltin / ResolveType) avoid map hashing; the
 	// map stays authoritative and user builtins added later fall back to it.
 	objects []Object
+	own     bool
 }
 
 // buildObjectsSlice fills the objects read-slice from the Objects map.
@@ -592,8 +605,17 @@ func (b *Builtins) buildObjectsSlice() {
 	}
 }
 
+// NewBuiltins are the builtins of the process, to add to (Set): its first
+// Set copies them (the process's never written). It takes no id of the
+// process — made for each VM or each render, it never wears them out (a
+// BuiltinType is 16 bits) —: the ids it gives follow the builtins of the
+// process, the same for the same Sets (a program compiled with one runs
+// with another made alike).
 func NewBuiltins() *Builtins {
-	return &Builtins{Objects: BuiltinObjects, NameSet: BuiltinsMap, last: NewBuiltinType()}
+	lastBuiltinMux.Lock()
+	last := lastBuiltinType
+	lastBuiltinMux.Unlock()
+	return &Builtins{Objects: BuiltinObjects, NameSet: BuiltinsMap, last: last}
 }
 
 func (b *Builtins) SetType(typ ObjectType) *Builtins {
@@ -601,7 +623,7 @@ func (b *Builtins) SetType(typ ObjectType) *Builtins {
 }
 
 func (b *Builtins) Set(name string, obj Object) *Builtins {
-	if b.last == lastBuiltinType {
+	if !b.own {
 		newObjects := make(BuiltinObjectsMap, len(b.Objects))
 		newMap := make(BuiltinsNameSet, len(b.Objects))
 		for t, o := range b.Objects {
@@ -612,8 +634,14 @@ func (b *Builtins) Set(name string, obj Object) *Builtins {
 		}
 		b.Objects = newObjects
 		b.NameSet = newMap
+		b.own = true
 	}
 	b.last++
+	lastBuiltinMux.Lock()
+	if b.last > instanceTop {
+		instanceTop = b.last
+	}
+	lastBuiltinMux.Unlock()
 	b.NameSet[name] = b.last
 	b.Objects[b.last] = obj
 	return b
@@ -656,7 +684,17 @@ func (b *Builtins) AppendMap(m map[string]Object) {
 	}
 }
 
+// buildMu serialises Build: the copy reads (and fills, the first time)
+// caches of the objects it copies, shared by every Build (their params'
+// types, a builtin type's id).
+var buildMu sync.Mutex
+
+// Build is a copy of b for a VM (StaticBuiltins): the table of the ids as it
+// is — what the compiled code reads them by —, the objects with methods
+// copied deep (a method a program adds — met — stays in its copy).
 func (b *Builtins) Build() (s *StaticBuiltins) {
+	buildMu.Lock()
+	defer buildMu.Unlock()
 	s = &StaticBuiltins{
 		builtins: &Builtins{
 			Objects: b.Objects.build(),
@@ -688,7 +726,11 @@ func (m BuiltinObjectsMap) build() BuiltinObjectsMap {
 					value = t.Copy()
 				}
 			case *BuiltinObjType:
-				t.builtinType = key
+				// its id pinned once — never written by each Build (the
+				// same object read by other runs)
+				if t.builtinType != key {
+					t.builtinType = key
+				}
 				if key < BuiltinEnd_ {
 					value = t.Copy().(*BuiltinObjType)
 				}

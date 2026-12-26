@@ -599,14 +599,58 @@ func (at *MethodArgType) Path() (path []*MethodArgType) {
 	return
 }
 
+// Copy is a deep copy of the tree of at: its nodes (their parents the copy's
+// nodes), its methods and their candidates — a method added to the copy, or
+// its target changed (FuncSpec.CopyWithTarget), never the original's.
 func (at MethodArgType) Copy() *MethodArgType {
+	return at.copyIn(nil, map[*TypedCallerMethod]*TypedCallerMethod{})
+}
+
+func (at *MethodArgType) copyIn(parent *MethodArgType, seen map[*TypedCallerMethod]*TypedCallerMethod) *MethodArgType {
+	cp := *at
+	p := &cp
+	p.parent = parent
+	p.Method = at.Method.clone(seen)
 	if at.Next != nil {
-		at.Next = at.Next.Copy()
+		p.Next = at.Next.copyIn(p, seen)
 	}
-	if (at.NextVar) != nil {
-		at.NextVar = at.Next.Copy()
+	if at.NextVar != nil {
+		p.NextVar = at.NextVar.copyIn(p, seen)
 	}
-	return &at
+	return p
+}
+
+// clone is a copy of o of its own: its CallerMethod (its target set apart),
+// its candidates (each cloned once: seen), their order ranked again (ranks
+// keyed by the candidates).
+func (o *TypedCallerMethod) clone(seen map[*TypedCallerMethod]*TypedCallerMethod) *TypedCallerMethod {
+	if o == nil {
+		return nil
+	}
+	if c, ok := seen[o]; ok {
+		return c
+	}
+	c := *o
+	cp := &c
+	seen[o] = cp
+	if o.CallerMethod != nil {
+		cm := *o.CallerMethod
+		if cc, ok := cm.CallerObject.(*candsCaller); ok {
+			// what the key calls: the candidates of the copy
+			cm.CallerObject = &candsCaller{m: cp, first: cc.first}
+		}
+		cp.CallerMethod = &cm
+	}
+	if o.cands != nil {
+		cp.cands = make([]*TypedCallerMethod, len(o.cands))
+		for i, x := range o.cands {
+			cp.cands[i] = x.clone(seen)
+		}
+	}
+	if o.ranked != nil {
+		cp.ranked, cp.ranks = &sync.Once{}, nil
+	}
+	return cp
 }
 
 func (at *MethodArgType) Walk(cb func(m *TypedCallerMethod) any) (v any) {
@@ -984,9 +1028,13 @@ func (at *MethodArgType) ToString() string {
 type Methods map[TypeAssigner]*MethodArgType
 
 func (m Methods) Copy() (cp Methods) {
+	return m.copyIn(nil, map[*TypedCallerMethod]*TypedCallerMethod{})
+}
+
+func (m Methods) copyIn(parent *MethodArgType, seen map[*TypedCallerMethod]*TypedCallerMethod) (cp Methods) {
 	cp = make(Methods, len(m))
 	for ot, at := range m {
-		cp[ot] = at.Copy()
+		cp[ot] = at.copyIn(parent, seen)
 	}
 	return
 }
