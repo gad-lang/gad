@@ -799,8 +799,25 @@ func (m BuiltinObjectsMap) AddMethod(typ BuiltinType, method ...TypedCallerObjec
 
 func (m BuiltinObjectsMap) build() BuiltinObjectsMap {
 	cp := make(BuiltinObjectsMap, len(m))
+	// the copies of the objects with methods, by their originals: a module's
+	// namespace (time) given its members' copies
+	copies := map[Object]Object{}
 	for key, value := range m {
-		cp[key] = buildValue(key, value)
+		v := buildValue(key, value)
+		cp[key] = v
+		switch value.(type) {
+		case *BuiltinObjType, *BuiltinFunctionWithMethods, *Func:
+			copies[value] = v
+		}
+	}
+	for key, value := range cp {
+		switch d := value.(type) {
+		case StdModuleData:
+			cp[key] = d.withCopies(copies)
+		case *StdModuleData:
+			c := d.withCopies(copies)
+			cp[key] = &c
+		}
 	}
 	return cp
 }
@@ -823,9 +840,10 @@ func buildValue(key BuiltinType, value Object) Object {
 			if t.builtinType != key {
 				t.builtinType = key
 			}
-			if key < BuiltinEnd_ {
-				value = t.Copy().(*BuiltinObjType)
-			}
+			// its methods its copy's — a native's, a module's (time.Time), a
+			// host's: a type is told by its id (Equal, the methods' keys),
+			// never by its pointer
+			value = t.Copy().(*BuiltinObjType)
 		case *BuiltinFunction:
 			if !t.AcceptMethodsDisabled {
 				value = AddMethod(value)

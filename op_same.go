@@ -66,3 +66,10 @@ func (o *NilType) BinOpSame(_ *VM, right Object) (Object, error) {
 	_, ok := right.(*NilType)
 	return Bool(ok), nil
 }
+
+// BinOpSame: a builtin type is the same as another when it is the same
+// builtin — its id —: a VM holds copies of the builtin types (Build), each
+// the type still (typeof(v) === time.Time).
+func (t *BuiltinObjType) BinOpSame(_ *VM, right Object) (Object, error) {
+	return Bool(t.Equal(right)), nil
+}

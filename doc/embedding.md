@@ -279,6 +279,56 @@ func (o Array) SelfAssignOpAdd(_ *gad.VM, value gad.Object) (gad.Object, error) 
 }
 ```
 
+## Builtins of the host and of a VM's context
+
+A builtin is read by the compiled code by its **id**: `OpGetBuiltin` carries a
+16-bit number, and the VM reads the object in a slot — no name looked up. A
+global is read by its **name** (`OpGetGlobal`: a constant, looked up in the
+`Globals` object at each read): dynamic, and a little slower. So the table of
+the builtins (name → id) must be the same when a program is compiled and when
+it runs — and when its bytecode is encoded and decoded (a module compiled on its
+own records the ids of the builtins it reads, and is linked only where they are
+the same).
+
+* **`NewBuiltins()`** is the builtins of the process, to add to. It takes no id of
+  the process: the ids its `Set`s give follow the process's, the same for the
+  same `Set`s — a program compiled with one table runs with another made alike.
+  Its first `Set` copies the process's maps (never written).
+* **`Set(name, obj)`** — a builtin of the host for every run (a function, a
+  constant).
+* **`Reserve(name)`** — a builtin of a **VM's context**: its id is in the table
+  the program is compiled with, its object given to each VM by
+  **`StaticBuiltins.With`** (or `WithNames`). The VMs a run forks (a function
+  called by `filter`, `reduce`, `map`) have it too. Until given, it fails telling
+  so. Only reserved ids take an object: a native builtin, or another of the host,
+  is never replaced.
+* **`Build()`** is the copy of the table a VM runs with; `With` is a `Build` with
+  the context's objects. Each copies the builtins with methods **deep**: a method
+  a program adds (`met ~str(...)`, `met ~time.Time(...)`, a module's type too)
+  stays in its VM's copy — another VM's as it was, even run at once. A builtin
+  type is told by its id (`==`, `===`, a param of it, `::`), so a copy is the type
+  still.
+
+```go
+table := gad.NewBuiltins()
+table.Set("answer", gad.NewFunction("answer", answer)) // the host's, every run
+table.Reserve("request")                              // each run's own
+
+res, _ := gad.Compile(gad.NewSymbolTable(table.NameSet), src, gad.CompileOptions{})
+static := table.Build() // once
+
+// for each request: its builtins, its VM
+builtins, err := static.WithNames(map[string]gad.Object{"request": reqObject})
+ret, err := gad.NewVM(builtins, res.Bytecode).Run()
+```
+
+`Build` and `With` are as costly as a copy of the builtins (a few hundred
+entries and their tables of methods): make one for each context — a request, a
+table of formulas —, not one for each expression; a VM itself is larger (its
+stack), so reuse it too (below). The examples: `ExampleBuiltins_Set`,
+`ExampleBuiltins_Reserve`, `ExampleStaticBuiltins_With`
+(`builtins_example_test.go`).
+
 ## Reusing a VM
 
 A `VM` is reusable. After a run you can run again; `Clear` releases references

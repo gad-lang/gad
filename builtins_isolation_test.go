@@ -264,3 +264,38 @@ func TestContextsIsolated(t *testing.T) {
 		t.Fatalf("type of a reserved builtin: %v %v", ret, err)
 	}
 }
+
+// A module's type (time.Time) is each VM's copy: a method a program adds to
+// it — read by its name, or through its module — never another VM's, at once
+// too (-race); the copy is the type still — told by its id: typeof ==,
+// ===, a param of it, :: it.
+func TestModuleTypesCopied(t *testing.T) {
+	var wg sync.WaitGroup
+	for i := 0; i < 24; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			switch i % 3 {
+			case 0:
+				if got := runWith(t, NewBuiltins(), `met ~time.Time(x int) => "X"; return time.Time(1)`); got != "X" {
+					t.Errorf("met by its name: %q", got)
+				}
+			case 1:
+				runWith(t, NewBuiltins(), `m := time; met ~m.Time(x int) => "Y"; return 1`)
+			default:
+				if got := runWith(t, NewBuiltins(), `return typeName(time.Time(1))`); got == "X" || got == "Y" || strings.HasPrefix(got, "error") {
+					t.Errorf("another VM's method: %q", got)
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+	got := runWith(t, NewBuiltins(), `
+v := time.Time(0)
+f := func(x time.Time) => true
+m := time
+return [typeof(v) == time.Time, typeof(v) === time.Time, f(v), (v :: time.Time) == v, m.Time == time.Time, typeof(v) == m.Time]`)
+	if got != "[true, true, true, true, true, true]" {
+		t.Fatalf("the type copied: %s", got)
+	}
+}

@@ -202,3 +202,26 @@ func (o StdModuleData) Iterate(vm *VM, na *NamedArgs) Iterator {
 func (o StdModuleData) Print(state *PrinterState) error {
 	return o.merged().Print(state)
 }
+
+// withCopies is o with its members of copies (a VM's copies of the builtins:
+// Build) in place of their originals — a member reached through the
+// namespace (time.Time read of time) the VM's own —, its dicts its own.
+func (o StdModuleData) withCopies(copies map[Object]Object) StdModuleData {
+	dict := func(src Dict) Dict {
+		if src == nil {
+			return nil
+		}
+		out := make(Dict, len(src))
+		for k, v := range src {
+			switch v.(type) {
+			case *BuiltinObjType, *BuiltinFunctionWithMethods, *Func:
+				if c, ok := copies[v]; ok {
+					v = c
+				}
+			}
+			out[k] = v
+		}
+		return out
+	}
+	return StdModuleData{Vars: dict(o.Vars), Consts: dict(o.Consts), Funcs: dict(o.Funcs)}
+}
