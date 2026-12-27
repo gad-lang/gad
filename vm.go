@@ -267,6 +267,14 @@ func (vm *VM) ResolveType(ot ObjectType) ObjectType {
 			}
 		}
 		return ot
+	case *Type:
+		// a type of the process (an instance's): the VM's copy of it
+		if vm != nil && vm.Builtins != nil {
+			if own := vm.Builtins.typeCopy(t); own != nil {
+				return own
+			}
+		}
+		return ot
 	default:
 		return ot
 	}
@@ -924,6 +932,11 @@ func (vm *VM) xAddMethod(numSel, numFuncs int, override bool, target Object) (va
 		c := Call{VM: vm, Args: Args{args}, NamedArgs: overrideArgs}
 		switch t := dot.(type) {
 		case IndexMethodAdder:
+			if IsProcessObject(dot) {
+				// the process's (every VM's): never changed by a VM's program
+				err = ErrNotIndexAssignable.NewError(dot.ToString())
+				goto done
+			}
 			args[0] = index
 			value, err = t.AddMethodIndex(c)
 		case IndexSetter:

@@ -326,3 +326,37 @@ func TestTypeOfAndDictNamespaces(t *testing.T) {
 		t.Fatalf("typeof: %s", got)
 	}
 }
+
+// A type of the process with no builtin id of its own (gad.Class, a *Type of
+// the namespace gad; iterator's): a VM's program adding a method to it gets
+// the VM's copy of it, made then (OwnType) — the method its VM's: gad.Class
+// read again is the copy —; another VM's as it was, at once too (-race).
+func TestProcessTypesCopiedOnDemand(t *testing.T) {
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if i%2 == 0 {
+				if got := runWith(t, NewBuiltins(), `C := gad.Class; addMethod(C, func(x int) => "C"); return gad.Class(1)`); got != "C" {
+					t.Errorf("the VM's copy: %q", got)
+				}
+				return
+			}
+			if got := runWith(t, NewBuiltins(), `return gad.Class(1)`); got == "C" {
+				t.Errorf("another VM's method: %q", got)
+			}
+		}(i)
+	}
+	wg.Wait()
+	orig := BuiltinObjects[BuiltinStr]
+	if !IsProcessObject(orig) || IsProcessObject(NewBuiltins().Build().Get(BuiltinStr)) {
+		t.Fatalf("IsProcessObject: a process's object (%T), a VM's copy", orig)
+	}
+	s := NewBuiltins().Build()
+	it := s.Get(BuiltinIterator).(*Type)
+	own := s.OwnType(it)
+	if own == it || !own.Equal(it) || !it.Equal(own) || s.Get(BuiltinIterator) != Object(own) || s.OwnType(it) != own {
+		t.Fatal("OwnType: a copy of its own, the type still, in the builtin's slot, once")
+	}
+}

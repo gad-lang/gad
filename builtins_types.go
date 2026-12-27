@@ -73,6 +73,17 @@ type Type struct {
 	Module *ModuleSpec
 	name   string
 	*FuncSpec
+	// origin is the type a copy (a VM's: Build) is of; nil, the type itself:
+	// a copy is the type still (Equal, ===, the methods' keys)
+	origin *Type
+}
+
+// root is the type t is: its origin, or t.
+func (t *Type) root() *Type {
+	if t.origin != nil {
+		return t.origin
+	}
+	return t
 }
 
 func NewType(typeName string, parent ...ObjectType) (t *Type) {
@@ -96,6 +107,8 @@ func (t *Type) CanAssign(obj Object) (bool, error) {
 
 func (t Type) Copy() Object {
 	cp := &t
+	// (a copy of a copy is of its origin; OwnType sets a first copy's, the
+	// receiver a value here)
 	cp.Static = Copy(t.Static)
 	cp.FuncSpec = cp.FuncSpec.CopyWithTarget(cp)
 	return cp
@@ -179,7 +192,8 @@ func (t *Type) ToString() string {
 
 func (t *Type) Equal(right Object) bool {
 	rt, _ := right.(*Type)
-	return rt == t
+	// a copy (a VM's) is the type it is of
+	return rt != nil && rt.root() == t.root()
 }
 
 func (t Type) Name() string {

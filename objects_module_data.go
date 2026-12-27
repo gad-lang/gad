@@ -220,7 +220,7 @@ func dictWithCopies(src Dict, copies map[Object]Object) Dict {
 	out := make(Dict, len(src))
 	for k, v := range src {
 		switch v.(type) {
-		case *BuiltinObjType, *BuiltinFunctionWithMethods, *Func:
+		case *BuiltinObjType, *BuiltinFunctionWithMethods, *Func, *Type:
 			if c, ok := copies[v]; ok {
 				v = c
 			}

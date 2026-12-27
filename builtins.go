@@ -509,6 +509,8 @@ var BuiltinsMap = map[string]BuiltinType{
 }
 
 type StaticBuiltins struct {
+	// typesMu guards the copies of the types made on demand (OwnType)
+	typesMu  sync.Mutex
 	builtins *Builtins
 	// opMethoded caches the operator builtins as callerMethoded, indexed by
 	// BuiltinType, so the binary/self-assign operator fast path avoids a map
@@ -593,6 +595,9 @@ type Builtins struct {
 	// map stays authoritative and user builtins added later fall back to it.
 	objects []Object
 	own     bool
+	// typeCopies are a built table's copies of the process's types a program
+	// added methods to (OwnType), by their origins
+	typeCopies map[*Type]*Type
 }
 
 // buildObjectsSlice fills the objects read-slice from the Objects map.
@@ -1452,3 +1457,115 @@ func init() {
 // builtin isIterable
 //
 //gad:callable func(vm *VM, v Object) (ret Object)
+
+var (
+	processObjectsOnce sync.Once
+	processObjects     map[Object]struct{}
+	// processTable is BuiltinObjects, set by init (IsProcessObject, read by
+	// addMethod, one of them: no cycle of their initialisation)
+	processTable *BuiltinObjectsMap
+)
+
+func init() { processTable = &BuiltinObjects }
+
+// IsProcessObject says o is an object of the process's builtins — of
+// BuiltinObjects, or a member of a namespace of them (gad.Class) — not a VM's
+// copy (Build): what a VM's program never changes (a method added to it would
+// be every VM's). The set is made at its first use (after the inits).
+func IsProcessObject(o Object) bool {
+	processObjectsOnce.Do(func() {
+		processObjects = map[Object]struct{}{}
+		add := func(v Object) {
+			switch v.(type) {
+			case *BuiltinObjType, *Type, *BuiltinFunctionWithMethods, *Func, *BuiltinFunction, *Function:
+				processObjects[v] = struct{}{}
+			}
+		}
+		addDict := func(d Dict) {
+			for _, m := range d {
+				add(m)
+			}
+		}
+		for _, v := range *processTable {
+			add(v)
+			switch d := v.(type) {
+			case Dict:
+				addDict(d)
+			case StdModuleData:
+				addDict(d.Vars)
+				addDict(d.Consts)
+				addDict(d.Funcs)
+			case *StdModuleData:
+				addDict(d.Vars)
+				addDict(d.Consts)
+				addDict(d.Funcs)
+			}
+		}
+	})
+	switch o.(type) {
+	case *BuiltinObjType, *Type, *BuiltinFunctionWithMethods, *Func, *BuiltinFunction, *Function:
+		_, ok := processObjects[o]
+		return ok
+	}
+	return false
+}
+
+// OwnType is b's copy of the process's type t, made the first time a program
+// adds a method to it (its methods and statics the copy's: never the
+// process's, every VM's); the slots of b that held t — its builtin, the
+// members of b's namespaces — hold the copy. A copy is the type still (its
+// origin: Equal, ===, the methods' keys). Not a process's type: t itself.
+func (b *StaticBuiltins) OwnType(t *Type) *Type {
+	if !IsProcessObject(t) {
+		return t
+	}
+	b.typesMu.Lock()
+	defer b.typesMu.Unlock()
+	tb := b.builtins
+	r := t.root()
+	if c := tb.typeCopies[r]; c != nil {
+		return c
+	}
+	c := t.Copy().(*Type)
+	c.origin = r
+	if tb.typeCopies == nil {
+		tb.typeCopies = map[*Type]*Type{}
+	}
+	tb.typeCopies[r] = c
+	swap := func(d Dict) {
+		for k, v := range d {
+			if v == Object(t) {
+				d[k] = c
+			}
+		}
+	}
+	for k, o := range tb.Objects {
+		switch v := o.(type) {
+		case *Type:
+			if v == t {
+				tb.Objects[k] = c
+				if int(k) < len(tb.objects) {
+					tb.objects[k] = c
+				}
+			}
+		case Dict:
+			swap(v)
+		case StdModuleData:
+			swap(v.Vars)
+			swap(v.Consts)
+			swap(v.Funcs)
+		case *StdModuleData:
+			swap(v.Vars)
+			swap(v.Consts)
+			swap(v.Funcs)
+		}
+	}
+	return c
+}
+
+// typeCopy is b's copy of the type r is (OwnType), or nil.
+func (b *StaticBuiltins) typeCopy(t *Type) *Type {
+	b.typesMu.Lock()
+	defer b.typesMu.Unlock()
+	return b.builtins.typeCopies[t.root()]
+}

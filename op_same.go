@@ -73,3 +73,8 @@ func (o *NilType) BinOpSame(_ *VM, right Object) (Object, error) {
 func (t *BuiltinObjType) BinOpSame(_ *VM, right Object) (Object, error) {
 	return Bool(t.Equal(right)), nil
 }
+
+// BinOpSame: a type is the same as its copies (a VM's: Build).
+func (t *Type) BinOpSame(_ *VM, right Object) (Object, error) {
+	return Bool(t.Equal(right)), nil
+}

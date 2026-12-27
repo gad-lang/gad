@@ -1806,8 +1806,20 @@ func BuiltinAddMethodFunc(c Call) (ret Object, err error) {
 	err = c.Args.DestructureVarMinCb(1, func(i int, arg Object) (err error) {
 		// a builtin type of the process (reached by an instance's type): the
 		// VM's copy of it — a method added never another VM's
-		if bt, ok := target.Value.(*BuiltinObjType); ok && c.VM != nil {
-			target.Value = c.VM.ResolveType(bt)
+		if c.VM != nil {
+			switch tt := target.Value.(type) {
+			case *BuiltinObjType:
+				target.Value = c.VM.ResolveType(tt)
+			case *Type:
+				// the process's: the VM's copy, made now (OwnType)
+				target.Value = c.VM.Builtins.OwnType(tt)
+			}
+		}
+		// an object of the process (not the VM's copy: a type with no id of
+		// its own, gad.Class…): never given a method by a VM's program
+		if c.VM != nil && IsProcessObject(target.Value) {
+			return ErrNotIndexAssignable.NewError("a method of " + target.Value.ToString() +
+				": it is of the process, every VM's (a VM adds methods to its copies and its own objects)")
 		}
 		// `met G[K, V](…)`: a method of the instances of the generic G
 		if ga, ok := target.Value.(genericMethodAdder); ok {

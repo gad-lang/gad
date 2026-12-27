@@ -742,6 +742,9 @@ func (at *MethodArgType) add(types ObjectTypeArray, m *CallerMethod, override bo
 
 			if bt, _ := t.(*BuiltinObjType); bt != nil {
 				t = bt.TypeKey()
+			} else if tt, _ := t.(*Type); tt != nil {
+				// a copy's methods keyed by the type it is of
+				t = tt.root()
 			}
 
 			cur = (*dst)[t]
@@ -1135,6 +1138,8 @@ func (m Methods) get(t ObjectType) (at *MethodArgType) {
 	TypeAssigners(t, func(t ObjectType) any {
 		if bt, _ := t.(*BuiltinObjType); bt != nil {
 			t = bt.TypeKey()
+		} else if tt, _ := t.(*Type); tt != nil {
+			t = tt.root()
 		}
 		if at = m[t]; at != nil {
 			return true
