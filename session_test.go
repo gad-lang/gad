@@ -189,3 +189,15 @@ func TestSessionContextBeforeStart(t *testing.T) {
 		}
 	}
 }
+
+// A failed compile that declared params leaves them as they were: the next
+// program runs.
+func TestSessionFailedCompileParams(t *testing.T) {
+	s := NewSession(nil, CompileOptions{}, nil)
+	if _, err := s.Compile([]byte(`param *rest; nope()`)); err == nil {
+		t.Fatal("a broken program compiled")
+	}
+	if ret, err := s.Exec(context.Background(), []byte(`1`)); err != nil || ret != Int(1) {
+		t.Fatalf("after: %v %v", ret, err)
+	}
+}

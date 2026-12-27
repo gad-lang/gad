@@ -2,6 +2,7 @@ package gad
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"sync"
@@ -105,6 +106,13 @@ func (s *Session) Run(ctx context.Context, bc *Bytecode) (ret Object, err error)
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
+			// a panic out of the VM's loop (its setup): an error, never the
+			// host's process
+			defer func() {
+				if r := recover(); r != nil {
+					ret, err = nil, fmt.Errorf("gad: session: %v", r)
+				}
+			}()
 			copy(vm.stack[:], s.locals)
 			ret, err = vm.RunOpts(s.runOpts)
 		}()
@@ -157,36 +165,34 @@ func (s *Session) Builtins() *StaticBuiltins {
 }
 
 // sessionSnapshot is what a compile changes of a session: its root symbol
-// table's definitions, its modules and embeddeds (restore: as they were).
+// table — whole, by value, its maps and slices cloned (no field of it
+// missed) —, its modules and embeddeds (restore: as they were).
 type sessionSnapshot struct {
-	maxDefinition, numDefinition int
-	store                        map[string]*Symbol
-	frees                        []*Symbol
-	shadowed                     []string
-	localNames                   map[int]string
-	disabled                     map[string]struct{}
-	modulesCount                 int
-	modulesStore                 map[string]*storeItem
-	modulesItems                 []*storeItem
-	embedded                     map[string]int
+	st           SymbolTable
+	modulesCount int
+	modulesStore map[string]*storeItem
+	modulesItems []*storeItem
+	embedded     map[string]int
 }
 
 func (s *Session) snapshot() sessionSnapshot {
-	st, ms := s.st, s.opts.moduleStore
+	st := *s.st
+	st.store = maps.Clone(st.store)
+	st.disabledBuiltins = maps.Clone(st.disabledBuiltins)
+	st.localNames = maps.Clone(st.localNames)
+	st.frees = slices.Clone(st.frees)
+	st.shadowedBuiltins = slices.Clone(st.shadowedBuiltins)
+	ms := s.opts.moduleStore
 	return sessionSnapshot{
-		maxDefinition: st.maxDefinition, numDefinition: st.numDefinition,
-		store: maps.Clone(st.store), frees: slices.Clone(st.frees), shadowed: slices.Clone(st.shadowedBuiltins),
-		localNames: maps.Clone(st.localNames), disabled: maps.Clone(st.disabledBuiltins),
+		st:           st,
 		modulesCount: ms.count, modulesStore: maps.Clone(ms.store), modulesItems: slices.Clone(ms.items),
 		embedded: maps.Clone(s.opts.embeddedStore),
 	}
 }
 
 func (s *Session) restore(p sessionSnapshot) {
-	st, ms := s.st, s.opts.moduleStore
-	st.maxDefinition, st.numDefinition = p.maxDefinition, p.numDefinition
-	st.store, st.frees, st.shadowedBuiltins = p.store, p.frees, p.shadowed
-	st.localNames, st.disabledBuiltins = p.localNames, p.disabled
+	*s.st = p.st
+	ms := s.opts.moduleStore
 	ms.count, ms.store, ms.items = p.modulesCount, p.modulesStore, p.modulesItems
 	s.opts.embeddedStore = p.embedded
 }
