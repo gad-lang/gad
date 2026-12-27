@@ -2031,3 +2031,71 @@ func isStr(o Object) bool {
 	_, ok := o.(Str)
 	return ok
 }
+
+// OwnType is the VM's copy of the type t — made the first time the VM
+// changes it (a method added, a static set or deleted): never a type every
+// VM shares changed by one. Any type not the VM's own copy is taken as
+// shared (a type of the process, of a module, of reflection). The VM first
+// takes a copy of its builtins of its own (StaticBuiltins.private: the
+// shared table never changed); the slots of it that held t — its builtin,
+// its namespaces' members — hold the copy, typeof of an instance gives it
+// (ResolveType). A copy is the type still (its origin: Equal, ===, the
+// methods' keys).
+func (vm *VM) OwnType(t *Type) (*Type, error) {
+	if vm == nil || vm.Builtins == nil || t == nil {
+		return t, nil
+	}
+	if vm.Builtins.owns(t) {
+		return t, nil
+	}
+	if c := vm.Builtins.typeCopy(t); c != nil {
+		return c, nil
+	}
+	// held by the VM's builtins (its slot, a namespace's member)? else a
+	// type shared outside them (a host's global, reflection's): a copy
+	// nobody would read — refused, never written
+	r := t.root()
+	if !vm.Builtins.holds(t, r) {
+		return nil, ErrNotIndexAssignable.NewError("type " + t.FullName() +
+			": shared outside this VM's builtins (a host's): never changed by a VM")
+	}
+	if !vm.Builtins.isPrivate {
+		vm.Builtins = vm.Builtins.private()
+	}
+	b := vm.Builtins
+	c := t.Copy().(*Type)
+	c.origin = r
+	b.typesMu.Lock()
+	b.builtins.typeCopies[r] = c
+	b.typesMu.Unlock()
+	swap := func(d Dict) {
+		for k, x := range d {
+			if x == Object(t) || x == Object(r) {
+				d[k] = c
+			}
+		}
+	}
+	tb := b.builtins
+	for k, o := range tb.Objects {
+		switch x := o.(type) {
+		case *Type:
+			if x == t || x == r {
+				tb.Objects[k] = c
+				if int(k) < len(tb.objects) {
+					tb.objects[k] = c
+				}
+			}
+		case Dict:
+			swap(x)
+		case StdModuleData:
+			swap(x.Vars)
+			swap(x.Consts)
+			swap(x.Funcs)
+		case *StdModuleData:
+			swap(x.Vars)
+			swap(x.Consts)
+			swap(x.Funcs)
+		}
+	}
+	return c, nil
+}

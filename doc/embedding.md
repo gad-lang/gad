@@ -307,13 +307,14 @@ the same).
   a program adds (`met ~str(...)`, `met ~time.Time(...)`, a module's type too)
   stays in its VM's copy — another VM's as it was, even run at once. A builtin
   type is told by its id (`==`, `===`, a param of it, `::`), so a copy is the type
-  still. A type of the process with no builtin id of its own (`gad.Class`, the
-  `*Type` of `iterator`) is copied when a program first adds a method to it
-  (`StaticBuiltins.OwnType`): the VM's slots that held it then hold the copy,
-  `typeof` of an instance gives it, and a copy equals its origin. Any other
-  object of the process (`IsProcessObject`) never takes a method from a VM's
-  program — an error. VMs that share one `StaticBuiltins` share its copies: make
-  one for each context.
+  still. A `*Type` the VM does not own (`gad.Class`, the type of `iterator`) is
+  copied the first time the VM changes it — a method added, a static set or
+  deleted (`VM.OwnType`): the VM first takes a table of builtins of its own (the
+  shared `StaticBuiltins` never changed, other VMs reading it at once), whose
+  slots that held the type then hold the copy; `typeof` of an instance gives it,
+  and a copy equals its origin. A type held outside the VM's builtins (a host's
+  global, reflection's) is never changed by a VM — an error, not a copy nobody
+  reads —, and neither is any other object of the process (`IsProcessObject`).
 
 ```go
 table := gad.NewBuiltins()

@@ -1812,7 +1812,11 @@ func BuiltinAddMethodFunc(c Call) (ret Object, err error) {
 				target.Value = c.VM.ResolveType(tt)
 			case *Type:
 				// the process's: the VM's copy, made now (OwnType)
-				target.Value = c.VM.Builtins.OwnType(tt)
+				own, err := c.VM.OwnType(tt)
+				if err != nil {
+					return err
+				}
+				target.Value = own
 			}
 		}
 		// an object of the process (not the VM's copy: a type with no id of

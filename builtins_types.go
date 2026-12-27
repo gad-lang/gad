@@ -147,6 +147,12 @@ func (t *Type) IndexGet(vm *VM, index Object) (value Object, err error) {
 }
 
 func (t *Type) IndexSet(vm *VM, index, value Object) (err error) {
+	// a type the VM shares: its copy's statics (VM.OwnType)
+	if own, err := vm.OwnType(t); err != nil {
+		return err
+	} else if own != t {
+		return own.IndexSet(vm, index, value)
+	}
 	if t.Static == nil {
 		t.Static = make(Dict)
 	}
@@ -154,6 +160,11 @@ func (t *Type) IndexSet(vm *VM, index, value Object) (err error) {
 }
 
 func (t *Type) IndexDelete(vm *VM, index Object) (err error) {
+	if own, err := vm.OwnType(t); err != nil {
+		return err
+	} else if own != t {
+		return own.IndexDelete(vm, index)
+	}
 	if t.Static == nil {
 		return
 	}

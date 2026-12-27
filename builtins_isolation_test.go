@@ -354,9 +354,66 @@ func TestProcessTypesCopiedOnDemand(t *testing.T) {
 		t.Fatalf("IsProcessObject: a process's object (%T), a VM's copy", orig)
 	}
 	s := NewBuiltins().Build()
+	vm := NewVM(s, nil)
 	it := s.Get(BuiltinIterator).(*Type)
-	own := s.OwnType(it)
-	if own == it || !own.Equal(it) || !it.Equal(own) || s.Get(BuiltinIterator) != Object(own) || s.OwnType(it) != own {
-		t.Fatal("OwnType: a copy of its own, the type still, in the builtin's slot, once")
+	own, _ := vm.OwnType(it)
+	again, _ := vm.OwnType(it)
+	if own == it || !own.Equal(it) || !it.Equal(own) || vm.Builtins.Get(BuiltinIterator) != Object(own) || again != own {
+		t.Fatal("OwnType: a copy of its own, the type still, in the VM's builtin slot, once")
+	}
+	if s.Get(BuiltinIterator) != Object(it) || vm.Builtins == s {
+		t.Fatal("OwnType changed the shared StaticBuiltins")
+	}
+}
+
+// VMs that share one StaticBuiltins, at once (-race): those that change a
+// type of it (a method, a static) take a table of their own (the shared one
+// never changed); a type a host shares not in any registry (in Globals) is
+// taken as shared too — a VM writing it writes its copy.
+func TestSharedStaticNeverChanged(t *testing.T) {
+	b := NewBuiltins()
+	static := b.Build()
+	free := NewType("free")
+	run := func(src string) string {
+		st := NewSymbolTable(b.NameSet)
+		st.DefineGlobal("T")
+		res, err := Compile(st, []byte(src), CompileOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ret, err := NewVM(static, res.Bytecode).RunOpts(&RunOpts{Globals: Dict{"T": free}})
+		if err != nil {
+			return "error: " + err.Error()
+		}
+		return ret.ToString()
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 24; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			switch i % 3 {
+			case 0:
+				if got := run(`global T; addMethod(gad.Class, func(x int) => "C"); C := gad.Class; C.mine = 1; D := gad.Class; return str(gad.Class(1)) + str(D.mine)`); got != "C1" {
+					t.Errorf("its own: %q", got)
+				}
+			case 1:
+				// a type the host shares (not of the VM's builtins): refused
+				if got := run(`global T; T.mine = 2; return 1`); !strings.HasPrefix(got, "error") {
+					t.Errorf("a host's type written: %q", got)
+				}
+			default:
+				if got := run(`global T; C := gad.Class; return str(C.mine == nil) + " " + str(T.mine == nil)`); got != "true true" {
+					t.Errorf("another VM's: %q", got)
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+	if free.Static != nil && free.Static["mine"] != nil {
+		t.Fatal("a type the host shares written")
+	}
+	if c := static.Get(static.builtins.NameSet["gad"]).(Dict)["Class"]; c.(*Type).origin != nil {
+		t.Fatal("the shared table's gad.Class replaced")
 	}
 }
