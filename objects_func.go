@@ -29,6 +29,16 @@ type Func struct {
 	name   string
 }
 
+// Copy is a copy of f with its methods its own (copied deep): a method
+// added to it never f's.
+func (f *Func) Copy() Object {
+	cp := &Func{module: f.module, name: f.name}
+	if f.FuncSpec != nil {
+		cp.FuncSpec = f.FuncSpec.CopyWithTarget(cp)
+	}
+	return cp
+}
+
 func NewFunc(name string, module *ModuleSpec) *Func {
 	s := &Func{module: module, name: name}
 	s.FuncSpec = &FuncSpec{this: s}
@@ -188,6 +198,8 @@ func (s *FuncSpec) IsFalsy() bool {
 }
 
 func (s FuncSpec) CopyWithTarget(target FuncWrapper) *FuncSpec {
+	// the copy's methods, and those added to it, target the copy
+	s.this = target
 	s.Methods = *s.Methods.Copy()
 	s.Methods.Walk(func(m *TypedCallerMethod) any {
 		m.target = target

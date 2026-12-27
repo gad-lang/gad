@@ -696,8 +696,9 @@ func (b *Builtins) AppendMap(m map[string]Object) {
 // With is a copy of b whose reserved builtins (Builtins.Reserve) are objs —
 // a VM's context: given to NewVM, the VMs it forks have it too —; an id not
 // reserved is an error (a native builtin, or another of the host, never
-// replaced). The rest is b's, shared: the copy is of the tables of the
-// objects (a few hundred entries), made for each context.
+// replaced). It is a Build of b's builtins with objs: its objects with
+// methods its own, copied deep (as costly as a Build: made for each
+// context).
 func (b *StaticBuiltins) With(objs map[BuiltinType]Object) (*StaticBuiltins, error) {
 	tb := b.builtins
 	for t := range objs {
@@ -705,20 +706,17 @@ func (b *StaticBuiltins) With(objs map[BuiltinType]Object) (*StaticBuiltins, err
 			return nil, fmt.Errorf("builtin %d is not reserved: its object is not a VM's to give", t)
 		}
 	}
-	cp := &Builtins{Objects: make(BuiltinObjectsMap, len(tb.Objects)), NameSet: tb.NameSet, last: tb.last, own: true}
+	src := make(BuiltinObjectsMap, len(tb.Objects))
 	for t, o := range tb.Objects {
-		cp.Objects[t] = o
+		src[t] = o
 	}
-	cp.objects = make([]Object, len(tb.objects))
-	copy(cp.objects, tb.objects)
 	for t, o := range objs {
-		o = buildValue(t, o)
-		cp.Objects[t] = o
-		if int(t) < len(cp.objects) {
-			cp.objects[t] = o
-		}
+		src[t] = o
 	}
-	return &StaticBuiltins{builtins: cp, opMethoded: b.opMethoded}, nil
+	// built as Build does: the objects with methods copied deep (a method a
+	// context's program adds — met — never another context's), the
+	// operators' cache of the copy
+	return (&Builtins{Objects: src, NameSet: tb.NameSet, last: tb.last, own: true}).Build(), nil
 }
 
 // WithNames is With of the reserved builtins by their names.
@@ -733,6 +731,9 @@ func (b *StaticBuiltins) WithNames(objs map[string]Object) (*StaticBuiltins, err
 	}
 	return b.With(byID)
 }
+
+// TReservedBuiltin is the type of a builtin reserved and not given.
+var TReservedBuiltin = NewType("reservedBuiltin")
 
 // ReservedBuiltin is a builtin reserved (Builtins.Reserve) whose object the
 // VM was not given (StaticBuiltins.With): read, called or indexed, an error
@@ -753,6 +754,8 @@ var (
 func (r *ReservedBuiltin) err() error {
 	return fmt.Errorf("builtin %s: not given to this VM (StaticBuiltins.With)", r.name)
 }
+
+func (r *ReservedBuiltin) Type() ObjectType { return TReservedBuiltin }
 
 func (r *ReservedBuiltin) ToString() string { return "<reserved builtin " + r.name + ">" }
 
@@ -812,9 +815,8 @@ func buildValue(key BuiltinType, value Object) Object {
 	if Callable(value) {
 		switch t := value.(type) {
 		case *BuiltinFunctionWithMethods:
-			if key < BuiltinEnd_ {
-				value = t.Copy()
-			}
+			// its methods its copy's (a native's, a module's, a host's)
+			value = t.Copy()
 		case *BuiltinObjType:
 			// its id pinned once — never written by each Build (the
 			// same object read by other runs)
@@ -828,6 +830,9 @@ func buildValue(key BuiltinType, value Object) Object {
 			if !t.AcceptMethodsDisabled {
 				value = AddMethod(value)
 			}
+		case *Func:
+			// its methods its copy's
+			value = t.Copy()
 		case MethodCaller:
 		case *Function:
 			f := NewFunc(t.Name(), t.Module)

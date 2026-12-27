@@ -219,3 +219,48 @@ func TestReservedFunction(t *testing.T) {
 		t.Fatalf("twice: %v %v", ret, err)
 	}
 }
+
+// Contexts made of one StaticBuiltins (With) at once (-race): a method a
+// context's program adds — to a native, to its own function — never
+// another's; a reserved builtin not given has its type (no panic).
+func TestContextsIsolated(t *testing.T) {
+	b := NewBuiltins()
+	b.Reserve("f")
+	static := b.Build()
+	compile := func(src string) *Bytecode {
+		res, err := Compile(NewSymbolTable(b.NameSet), []byte(src), CompileOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Bytecode
+	}
+	hack := compile(`met str(x []int) => "HACK"; met ~len(x str) => 7; return str([1]) + str(len("ab")) + str(f(1))`)
+	clean := compile(`return str([1]) + " " + str(len("ab")) + " " + str(f(1))`)
+	shared := NewFunction("f", func(c Call) (Object, error) { return c.Args.Get(0), nil })
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			s, err := static.WithNames(map[string]Object{"f": shared})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if i%2 == 0 {
+				if ret, err := NewVM(s, hack).Run(); err != nil || ret.ToString() != "HACK71" {
+					t.Errorf("hack: %v %v", ret, err)
+				}
+				return
+			}
+			if ret, err := NewVM(s, clean).Run(); err != nil || ret.ToString() != "[1] 2 1" {
+				t.Errorf("a context changed another's: %v %v", ret, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	ret, err := NewVM(static, compile(`return typeName(f)`)).Run()
+	if err != nil || ret.ToString() != "reservedBuiltin" {
+		t.Fatalf("type of a reserved builtin: %v %v", ret, err)
+	}
+}
