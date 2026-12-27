@@ -2059,10 +2059,17 @@ func (vm *VM) OwnObject(o Object) (Object, error) {
 		o = vm.ResolveType(t)
 	}
 	switch o.(type) {
-	case *BuiltinObjType, *BuiltinFunctionWithMethods, *Func:
+	case *BuiltinObjType, *BuiltinFunctionWithMethods, *Func, *BuiltinFunction, *Function:
 		if vm.Builtins.owner != vm.rootVM() && vm.Builtins.holdsObject(o) {
-			if n, ok := vm.ownBuiltins()[o]; ok {
+			vm.ownBuiltins()
+		}
+		// an object of the table it was made of (one kept from before: l :=
+		// len) is its copy here; one of it with none, refused (fail closed)
+		if b := vm.Builtins; b.owner == vm.rootVM() && b.source != nil {
+			if n, ok := b.copies[o]; ok {
 				o = n
+			} else if !b.holdsObject(o) && b.source.holdsObject(o) {
+				return nil, ErrNotIndexAssignable.NewError(o.ToString() + ": of the table VMs share: never changed by a VM")
 			}
 		}
 	}

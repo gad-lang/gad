@@ -219,13 +219,45 @@ func dictWithCopies(src Dict, copies map[Object]Object) Dict {
 	}
 	out := make(Dict, len(src))
 	for k, v := range src {
-		switch v.(type) {
-		case *BuiltinObjType, *BuiltinFunctionWithMethods, *Func, *Type:
-			if c, ok := copies[v]; ok {
-				v = c
-			}
+		if c := memberCopy(v, copies); c != nil {
+			v = c
 		}
 		out[k] = v
 	}
 	return out
+}
+
+// memberCopy is the copy of a namespace's member v with methods: the one
+// made for it already (copies), else one made now and recorded — a member
+// with no builtin id of its own (gad.x) copied as the builtins are —; nil,
+// not one with methods (a *Type of the process: copied when a VM changes it,
+// VM.OwnType).
+func memberCopy(v Object, copies map[Object]Object) Object {
+	switch t := v.(type) {
+	case *BuiltinObjType, *BuiltinFunctionWithMethods, *Func, *Type:
+		if c, ok := copies[v]; ok {
+			return c
+		}
+		var c Object
+		switch t := t.(type) {
+		case *BuiltinObjType:
+			c = t.Copy()
+		case *BuiltinFunctionWithMethods:
+			c = t.Copy()
+		case *Func:
+			c = t.Copy()
+		case *Type:
+			if t.origin == nil {
+				return nil
+			}
+			tc := t.Copy().(*Type)
+			tc.origin = t.origin
+			c = tc
+		}
+		if copies != nil {
+			copies[v] = c
+		}
+		return c
+	}
+	return nil
 }

@@ -514,7 +514,12 @@ type StaticBuiltins struct {
 	// owner is the root VM whose own table this is (VM.OwnObject: made by
 	// it, changed by it and its sub-VMs); nil, a table VMs share — never
 	// changed
-	owner    *VM
+	owner *VM
+	// source is the shared table an owned one was made of, copies its
+	// copies by their originals there (a reference kept from before — l :=
+	// len — remapped)
+	source   *StaticBuiltins
+	copies   map[Object]Object
 	builtins *Builtins
 	// opMethoded caches the operator builtins as callerMethoded, indexed by
 	// BuiltinType, so the binary/self-assign operator fast path avoids a map
@@ -835,11 +840,10 @@ func (m BuiltinObjectsMap) buildCopies() (BuiltinObjectsMap, map[Object]Object) 
 	for key, value := range m {
 		v := buildValue(key, value)
 		cp[key] = v
-		switch t := value.(type) {
-		case *BuiltinObjType, *BuiltinFunctionWithMethods, *Func:
-			copies[value] = v
-		case *Type:
-			if t.origin != nil {
+		switch value.(type) {
+		case *BuiltinObjType, *BuiltinFunctionWithMethods, *Func, *Type, *BuiltinFunction, *Function:
+			// what the copy has in its place (a copy, a Func made of it)
+			if v != value {
 				copies[value] = v
 			}
 		}
@@ -1575,6 +1579,7 @@ func (b *StaticBuiltins) private(owner *VM) (*StaticBuiltins, map[Object]Object)
 	b.typesMu.Unlock()
 	s, copies := (&Builtins{Objects: objs, NameSet: tb.NameSet, last: tb.last, own: true}).buildWithCopies()
 	s.owner = owner
+	s.source, s.copies = b, copies
 	if s.builtins.typeCopies == nil {
 		s.builtins.typeCopies = map[*Type]*Type{}
 	}

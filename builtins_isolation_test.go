@@ -455,3 +455,42 @@ func TestSharedNativesNeverChanged(t *testing.T) {
 		t.Fatal("the shared table changed")
 	}
 }
+
+// A reference kept from before the VM's table became its own (l := len,
+// then a change that makes it so) still reaches its copy: a method added
+// through it the VM's own; the shared table's len as it was, other VMs at
+// once (-race).
+func TestKeptReferenceRemapped(t *testing.T) {
+	b := NewBuiltins()
+	static := b.Build()
+	lenBefore := static.Get(BuiltinLen)
+	compile := func(src string) *Bytecode {
+		res, err := Compile(NewSymbolTable(b.NameSet), []byte(src), CompileOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Bytecode
+	}
+	hack := compile(`l := len; met ~str(x []int) => "S"; addMethod(l, func(x str) => 7; override=true); return str(len("ab")) + str([1])`)
+	plain := compile(`return str(len("ab"))`)
+	var wg sync.WaitGroup
+	for i := 0; i < 24; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if i%2 == 0 {
+				if ret, err := NewVM(static, hack).Run(); err != nil || ret.ToString() != "7S" {
+					t.Errorf("its own through the kept reference: %v %v", ret, err)
+				}
+				return
+			}
+			if ret, err := NewVM(static, plain).Run(); err != nil || ret.ToString() != "2" {
+				t.Errorf("another VM's: %v %v", ret, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if static.Get(BuiltinLen) != lenBefore {
+		t.Fatal("the shared table's len changed")
+	}
+}
