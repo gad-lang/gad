@@ -817,6 +817,9 @@ func (m BuiltinObjectsMap) build() BuiltinObjectsMap {
 		case *StdModuleData:
 			c := d.withCopies(copies)
 			cp[key] = &c
+		case Dict:
+			// a namespace of a dict (gad): its own, its members the copies
+			cp[key] = dictWithCopies(d, copies)
 		}
 	}
 	return cp

@@ -1804,6 +1804,11 @@ func BuiltinAddMethodFunc(c Call) (ret Object, err error) {
 	}
 
 	err = c.Args.DestructureVarMinCb(1, func(i int, arg Object) (err error) {
+		// a builtin type of the process (reached by an instance's type): the
+		// VM's copy of it — a method added never another VM's
+		if bt, ok := target.Value.(*BuiltinObjType); ok && c.VM != nil {
+			target.Value = c.VM.ResolveType(bt)
+		}
 		// `met G[K, V](…)`: a method of the instances of the generic G
 		if ga, ok := target.Value.(genericMethodAdder); ok {
 			if cf := genericCallee(arg); cf != nil && ga.addGenericMethod(cf) {

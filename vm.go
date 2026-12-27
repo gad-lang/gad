@@ -257,6 +257,16 @@ func (vm *VM) ResolveType(ot ObjectType) ObjectType {
 	switch t := ot.(type) {
 	case BuiltinObjTypeKey:
 		return vm.Builtins.Get(BuiltinType(t)).(ObjectType)
+	case *BuiltinObjType:
+		// a builtin type of the process (an instance's: typeof(time.now())):
+		// the VM's copy of it, by its id — a method added to it never
+		// another VM's
+		if t.builtinType != 0 && vm != nil && vm.Builtins != nil {
+			if own, ok := vm.Builtins.Get(t.builtinType).(*BuiltinObjType); ok {
+				return own
+			}
+		}
+		return ot
 	default:
 		return ot
 	}

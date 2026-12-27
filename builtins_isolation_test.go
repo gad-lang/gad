@@ -299,3 +299,30 @@ return [typeof(v) == time.Time, typeof(v) === time.Time, f(v), (v :: time.Time) 
 		t.Fatalf("the type copied: %s", got)
 	}
 }
+
+// A builtin type reached by an instance (typeof(time.now())) is the VM's
+// copy: a method added to it never another VM's; a namespace of a dict
+// (gad) each VM's own — at once too (-race).
+func TestTypeOfAndDictNamespaces(t *testing.T) {
+	var wg sync.WaitGroup
+	for i := 0; i < 24; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			switch i % 3 {
+			case 0:
+				runWith(t, NewBuiltins(), `T := typeof(time.Time(0)); met ~T(x int) => "X"; addMethod(typeof(time.Time(0)), func(x str) => "Y"; override=true); return 1`)
+			case 1:
+				runWith(t, NewBuiltins(), `m := gad; m.mine = 1; return 1`)
+			default:
+				if got := runWith(t, NewBuiltins(), `m := gad; return str(time.Time(1) == "X") + " " + str(m.mine == nil)`); got != "false true" {
+					t.Errorf("another VM's: %q", got)
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+	if got := runWith(t, NewBuiltins(), `return typeof(time.Time(0)) === time.Time`); got != "true" {
+		t.Fatalf("typeof: %s", got)
+	}
+}
