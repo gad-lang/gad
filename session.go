@@ -2,7 +2,10 @@ package gad
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"sync"
+	"time"
 )
 
 // Session compiles and runs programs one after another sharing their state:
@@ -64,8 +67,12 @@ func NewSession(builtins *StaticBuiltins, opts CompileOptions, runOpts *RunOpts)
 func (s *Session) Compile(src []byte) (*Bytecode, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// a compile that fails leaves the session as it was (its variables, its
+	// modules)
+	snap := s.snapshot()
 	res, err := Compile(s.st, src, s.opts)
 	if err != nil {
+		s.restore(snap)
 		return nil, err
 	}
 	bc := res.Bytecode
@@ -93,7 +100,6 @@ func (s *Session) Run(ctx context.Context, bc *Bytecode) (ret Object, err error)
 	vm.modulesCache = s.modulesCache
 	select {
 	case <-ctx.Done():
-		vm.Abort()
 		err = ctx.Err()
 	default:
 		done := make(chan struct{})
@@ -104,8 +110,20 @@ func (s *Session) Run(ctx context.Context, bc *Bytecode) (ret Object, err error)
 		}()
 		select {
 		case <-ctx.Done():
+			// aborted until it ends: an abort before the run started is
+			// cleared by it (a run clears an abort) — aborted again
+			tick := time.NewTicker(5 * time.Millisecond)
 			vm.Abort()
-			<-done
+		wait:
+			for {
+				select {
+				case <-done:
+					break wait
+				case <-tick.C:
+					vm.Abort()
+				}
+			}
+			tick.Stop()
 			if err == nil {
 				err = ctx.Err()
 			}
@@ -136,4 +154,39 @@ func (s *Session) Builtins() *StaticBuiltins {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.vm.Builtins
+}
+
+// sessionSnapshot is what a compile changes of a session: its root symbol
+// table's definitions, its modules and embeddeds (restore: as they were).
+type sessionSnapshot struct {
+	maxDefinition, numDefinition int
+	store                        map[string]*Symbol
+	frees                        []*Symbol
+	shadowed                     []string
+	localNames                   map[int]string
+	disabled                     map[string]struct{}
+	modulesCount                 int
+	modulesStore                 map[string]*storeItem
+	modulesItems                 []*storeItem
+	embedded                     map[string]int
+}
+
+func (s *Session) snapshot() sessionSnapshot {
+	st, ms := s.st, s.opts.moduleStore
+	return sessionSnapshot{
+		maxDefinition: st.maxDefinition, numDefinition: st.numDefinition,
+		store: maps.Clone(st.store), frees: slices.Clone(st.frees), shadowed: slices.Clone(st.shadowedBuiltins),
+		localNames: maps.Clone(st.localNames), disabled: maps.Clone(st.disabledBuiltins),
+		modulesCount: ms.count, modulesStore: maps.Clone(ms.store), modulesItems: slices.Clone(ms.items),
+		embedded: maps.Clone(s.opts.embeddedStore),
+	}
+}
+
+func (s *Session) restore(p sessionSnapshot) {
+	st, ms := s.st, s.opts.moduleStore
+	st.maxDefinition, st.numDefinition = p.maxDefinition, p.numDefinition
+	st.store, st.frees, st.shadowedBuiltins = p.store, p.frees, p.shadowed
+	st.localNames, st.disabledBuiltins = p.localNames, p.disabled
+	ms.count, ms.store, ms.items = p.modulesCount, p.modulesStore, p.modulesItems
+	s.opts.embeddedStore = p.embedded
 }

@@ -597,6 +597,13 @@ func (o *CompiledFunction) SetNamedParams(params ...*NamedParam) {
 }
 
 func (o *CompiledFunction) ValidateParamTypes(vm *VM, args Args) (err error) {
+	// its params' types may be read of its constants: the gate first (of
+	// the VM's pool: enterCompiled)
+	if vm != nil && vm.bytecode != nil {
+		if err = vm.enterCompiled(o); err != nil {
+			return
+		}
+	}
 	if o.Params.Var() {
 		if required := o.Params.RequiredCount() - 1; args.Length() < required {
 			return ErrWrongNumArguments.NewError(fmt.Sprintf("expected >= %d but got %d", required, args.Length()))

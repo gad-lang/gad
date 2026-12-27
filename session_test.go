@@ -87,7 +87,7 @@ func TestForeignFunctionIsAnError(t *testing.T) {
 	}
 	g := Dict{}
 	static := b.Build()
-	if _, err := NewVM(static, compile(`global f; f = func(x) { return "x" + x + "y" }`)).RunOpts(&RunOpts{Globals: g}); err != nil {
+	if _, err := NewVM(static, compile(`global f; global t; f = func(x) { return "x" + x + "y" }; t = func(x [2]int) => x`)).RunOpts(&RunOpts{Globals: g}); err != nil {
 		t.Fatal(err)
 	}
 	for _, src := range []string{
@@ -95,6 +95,8 @@ func TestForeignFunctionIsAnError(t *testing.T) {
 		`global f; return toArray(map([1], f))`,
 		// the other program's constants longer than f's: never read wrong
 		`global f; x := ["a", "b", "c", "d", "e", "f"]; return f("-")`,
+		// a typed function's params validated by the Invoker: the gate first
+		`global t; return toArray(map([1], t))`,
 	} {
 		ret, err := NewVM(static, compile(src)).RunOpts(&RunOpts{Globals: g})
 		if err == nil || !strings.Contains(err.Error(), "ForeignFunctionError") {
@@ -145,5 +147,45 @@ func TestSessionContext(t *testing.T) {
 	}
 	if ret, err := s.Exec(context.Background(), []byte(`1 + 1`)); err != nil || ret != Int(2) {
 		t.Fatalf("after: %v %v", ret, err)
+	}
+}
+
+// A compile that fails leaves the session as it was: a variable it declared
+// never seen by the next program; the next compiles and runs.
+func TestSessionFailedCompile(t *testing.T) {
+	s := NewSession(nil, CompileOptions{}, nil)
+	ctx := context.Background()
+	if _, err := s.Exec(ctx, []byte(`a := 1`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Compile([]byte(`ghost := 2; nope()`)); err == nil {
+		t.Fatal("a broken program compiled")
+	}
+	if _, err := s.Compile([]byte(`ghost`)); err == nil {
+		t.Fatal("a variable of a failed compile seen")
+	}
+	if ret, err := s.Exec(ctx, []byte(`b := a + 1; b`)); err != nil || ret != Int(2) {
+		t.Fatalf("after: %v %v", ret, err)
+	}
+}
+
+// A context done before the run starts still stops it (aborted until it
+// ends).
+func TestSessionContextBeforeStart(t *testing.T) {
+	s := NewSession(nil, CompileOptions{}, nil)
+	bc, err := s.Compile([]byte(`for { }`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(i)*time.Microsecond)
+		start := time.Now()
+		if _, err := s.Run(ctx, bc); err == nil {
+			t.Fatal("a loop forever ran")
+		}
+		cancel()
+		if time.Since(start) > time.Second {
+			t.Fatalf("took %v", time.Since(start))
+		}
 	}
 }
