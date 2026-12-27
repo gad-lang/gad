@@ -431,6 +431,11 @@ func (vm *VM) init(opts *RunOpts) error {
 	if vm.bytecode == nil || vm.bytecode.Main == nil {
 		return errors.New("invalid Bytecode")
 	}
+	// the function the run starts in (a program's main, the function a
+	// sub-VM runs for an Invoker, RunCompiledFunction's)
+	if err := vm.enterCompiled(vm.bytecode.Main); err != nil {
+		return err
+	}
 
 	vm.Setup(SetupOpts{})
 
@@ -1345,8 +1350,8 @@ func storeArgs(buf *[3]Array, args Args) Args {
 }
 
 func (vm *VM) xOpCallCompiled(cfunc *CompiledFunction, numArgs int, flags OpCallFlag) (err error) {
-	if cfunc.pool != 0 && cfunc.pool != vm.bytecode.Pool && vm.bytecode.Pool != 0 {
-		return vm.foreign(cfunc)
+	if err = vm.enterCompiled(cfunc); err != nil {
+		return
 	}
 	var (
 		basePointer = vm.sp - numArgs
@@ -2172,11 +2177,25 @@ func (vm *VM) foreign(cf *CompiledFunction) error {
 		"(compile the programs that share functions in one Session)")
 }
 
-// Foreign says the VM may not run cf: of another pool of constants than its
-// program's (ErrForeignFunction).
-func (vm *VM) Foreign(cf *CompiledFunction) error {
-	if cf != nil && cf.pool != 0 && vm.bytecode != nil && vm.bytecode.Pool != 0 && cf.pool != vm.bytecode.Pool {
+// enterCompiled is the one gate of the core into a compiled function — the
+// two ways it enters one: a frame pushed on the VM (xOpCallCompiled: a call,
+// an inline call) and a run that starts in it (init: a program's main, a
+// sub-VM's function for an Invoker or a builtin's caller,
+// RunCompiledFunction) —: what entering cf requires is checked here only. Its
+// pool of constants the VM's program's (ErrForeignFunction).
+func (vm *VM) enterCompiled(cf *CompiledFunction) error {
+	if cf.pool != 0 && cf.pool != vm.bytecode.Pool && vm.bytecode.Pool != 0 {
 		return vm.foreign(cf)
 	}
 	return nil
+}
+
+// Foreign says the VM may not run cf: of another pool of constants than its
+// program's (ErrForeignFunction) — the gate's check (enterCompiled), for a
+// host.
+func (vm *VM) Foreign(cf *CompiledFunction) error {
+	if cf == nil || vm.bytecode == nil {
+		return nil
+	}
+	return vm.enterCompiled(cf)
 }
