@@ -2,6 +2,7 @@ package gad
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -139,5 +140,82 @@ func TestMethodArgTypeCopy(t *testing.T) {
 	})
 	if n == 0 {
 		t.Fatal("no method in the copy")
+	}
+}
+
+// A builtin reserved (Reserve) takes the object each VM is given (With): one
+// program compiled once, run with each its own context — at once too
+// (-race) —, the VMs it forks (a function called by filter) with it too; not
+// given, an error telling so; an id not reserved never replaced.
+func TestReservedBuiltins(t *testing.T) {
+	b := NewBuiltins()
+	ctx := b.Reserve("ctx")
+	res, err := Compile(NewSymbolTable(b.NameSet),
+		[]byte(`return str(ctx.n) + " " + str(len(toArray(filter([1, 2, 3], func(x) { return x > ctx.n }))))`), CompileOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	static := b.Build()
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			n := Int(i % 3)
+			s, err := static.With(map[BuiltinType]Object{ctx: Dict{"n": n}})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			ret, err := NewVM(s, res.Bytecode).Run()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if want := fmt.Sprintf("%d %d", n, 3-n); ret.ToString() != want {
+				t.Errorf("context %d: %q, want %q", n, ret.ToString(), want)
+			}
+		}(i)
+	}
+	wg.Wait()
+	// not given: an error telling so
+	if _, err := NewVM(static, res.Bytecode).Run(); err == nil || !strings.Contains(err.Error(), "not given") {
+		t.Fatalf("not given: %v", err)
+	}
+	// a native one, or one not reserved: never replaced
+	if _, err := static.With(map[BuiltinType]Object{b.NameSet["str"]: Int(1)}); err == nil {
+		t.Fatal("a native builtin replaced")
+	}
+	b2 := NewBuiltins().Set("plain", Int(1))
+	if _, err := b2.Build().WithNames(map[string]Object{"plain": Int(2)}); err == nil {
+		t.Fatal("a builtin not reserved replaced")
+	}
+	// by name
+	s, err := static.WithNames(map[string]Object{"ctx": Dict{"n": Int(2)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ret, err := NewVM(s, res.Bytecode).Run(); err != nil || ret.ToString() != "2 1" {
+		t.Fatalf("by name: %v %v", ret, err)
+	}
+}
+
+// A function given as a context's builtin is called as any (and takes the
+// methods a program adds to it in its VM only).
+func TestReservedFunction(t *testing.T) {
+	b := NewBuiltins()
+	b.Reserve("twice")
+	res, err := Compile(NewSymbolTable(b.NameSet), []byte(`return twice(21)`), CompileOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := b.Build().WithNames(map[string]Object{"twice": NewFunction("twice", func(c Call) (Object, error) {
+		return c.Args.Get(0).(Int) * 2, nil
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ret, err := NewVM(s, res.Bytecode).Run(); err != nil || ret != Int(42) {
+		t.Fatalf("twice: %v %v", ret, err)
 	}
 }

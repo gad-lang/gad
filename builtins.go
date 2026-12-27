@@ -647,6 +647,15 @@ func (b *Builtins) Set(name string, obj Object) *Builtins {
 	return b
 }
 
+// Reserve gives the builtin name an id of b whose object each VM is given
+// (StaticBuiltins.With): a builtin of the VM's context — what a host binds
+// to a run (its table, its request) —, compiled by its id as any other.
+// Until it is given, it fails telling so.
+func (b *Builtins) Reserve(name string) BuiltinType {
+	b.Set(name, &ReservedBuiltin{name: name})
+	return b.NameSet[name]
+}
+
 func (b *Builtins) Call(t BuiltinType, c Call) (Object, error) {
 	return DoCall(b.Objects[t].(CallerObject), c)
 }
@@ -684,6 +693,75 @@ func (b *Builtins) AppendMap(m map[string]Object) {
 	}
 }
 
+// With is a copy of b whose reserved builtins (Builtins.Reserve) are objs —
+// a VM's context: given to NewVM, the VMs it forks have it too —; an id not
+// reserved is an error (a native builtin, or another of the host, never
+// replaced). The rest is b's, shared: the copy is of the tables of the
+// objects (a few hundred entries), made for each context.
+func (b *StaticBuiltins) With(objs map[BuiltinType]Object) (*StaticBuiltins, error) {
+	tb := b.builtins
+	for t := range objs {
+		if _, ok := tb.Get(t).(*ReservedBuiltin); !ok {
+			return nil, fmt.Errorf("builtin %d is not reserved: its object is not a VM's to give", t)
+		}
+	}
+	cp := &Builtins{Objects: make(BuiltinObjectsMap, len(tb.Objects)), NameSet: tb.NameSet, last: tb.last, own: true}
+	for t, o := range tb.Objects {
+		cp.Objects[t] = o
+	}
+	cp.objects = make([]Object, len(tb.objects))
+	copy(cp.objects, tb.objects)
+	for t, o := range objs {
+		o = buildValue(t, o)
+		cp.Objects[t] = o
+		if int(t) < len(cp.objects) {
+			cp.objects[t] = o
+		}
+	}
+	return &StaticBuiltins{builtins: cp, opMethoded: b.opMethoded}, nil
+}
+
+// WithNames is With of the reserved builtins by their names.
+func (b *StaticBuiltins) WithNames(objs map[string]Object) (*StaticBuiltins, error) {
+	byID := make(map[BuiltinType]Object, len(objs))
+	for name, o := range objs {
+		t, ok := b.builtins.NameSet[name]
+		if !ok {
+			return nil, fmt.Errorf("no builtin %q", name)
+		}
+		byID[t] = o
+	}
+	return b.With(byID)
+}
+
+// ReservedBuiltin is a builtin reserved (Builtins.Reserve) whose object the
+// VM was not given (StaticBuiltins.With): read, called or indexed, an error
+// telling so.
+type ReservedBuiltin struct {
+	ObjectImpl
+	name string
+}
+
+// Name is the name of the builtin reserved.
+func (r *ReservedBuiltin) Name() string { return r.name }
+
+var (
+	_ CallerObject = (*ReservedBuiltin)(nil)
+	_ IndexGetter  = (*ReservedBuiltin)(nil)
+)
+
+func (r *ReservedBuiltin) err() error {
+	return fmt.Errorf("builtin %s: not given to this VM (StaticBuiltins.With)", r.name)
+}
+
+func (r *ReservedBuiltin) ToString() string { return "<reserved builtin " + r.name + ">" }
+
+func (r *ReservedBuiltin) Equal(o Object) bool { return o == Object(r) }
+
+func (r *ReservedBuiltin) Call(Call) (Object, error) { return nil, r.err() }
+
+func (r *ReservedBuiltin) IndexGet(*VM, Object) (Object, error) { return nil, r.err() }
+
 // buildMu serialises Build: the copy reads (and fills, the first time)
 // caches of the objects it copies, shared by every Build (their params'
 // types, a builtin type's id).
@@ -719,63 +797,73 @@ func (m BuiltinObjectsMap) AddMethod(typ BuiltinType, method ...TypedCallerObjec
 func (m BuiltinObjectsMap) build() BuiltinObjectsMap {
 	cp := make(BuiltinObjectsMap, len(m))
 	for key, value := range m {
-		if Callable(value) {
-			switch t := value.(type) {
-			case *BuiltinFunctionWithMethods:
-				if key < BuiltinEnd_ {
-					value = t.Copy()
-				}
-			case *BuiltinObjType:
-				// its id pinned once — never written by each Build (the
-				// same object read by other runs)
-				if t.builtinType != key {
-					t.builtinType = key
-				}
-				if key < BuiltinEnd_ {
-					value = t.Copy().(*BuiltinObjType)
-				}
-			case *BuiltinFunction:
-				if !t.AcceptMethodsDisabled {
-					value = AddMethod(value)
-				}
-			case MethodCaller:
-			case *Function:
-				f := NewFunc(t.Name(), t.Module)
-				if t.Header == nil {
-					f.defaul = t
-				} else {
-					f.AddMethodByTypes(nil, t.ParamTypes(), f, false, nil)
-				}
-			default:
-				if cma, _ := value.(CanCallerObjectMethodsEnabler); cma == nil || !cma.MethodsDisabled() {
-					if cwm, _ := value.(*Func); cwm == nil {
-						var module *ModuleSpec
-						switch t := value.(type) {
-						case ModuleGetter:
-							module = t.GetModule()
-						}
+		cp[key] = buildValue(key, value)
+	}
+	return cp
+}
 
-						f := NewFunc(value.ToString(), module)
-
-						_ = SplitCaller(nil, value, func(co CallerObject, types ParamsTypes) error {
-							if types == nil {
-								f.defaul = co
-							} else {
-								_ = f.AddMethodByTypes(nil, types, co, false, nil)
-							}
-							return nil
-						}, func(co CallerObject) error {
-							f.defaul = co
-							return nil
-						})
-						value = f
+// buildValue is the object of the builtin key in a copy (Build, With): a
+// native one with methods copied, a callable one made a Func (methods may be
+// added to it), a reserved one as it is.
+func buildValue(key BuiltinType, value Object) Object {
+	if _, ok := value.(*ReservedBuiltin); ok {
+		return value
+	}
+	if Callable(value) {
+		switch t := value.(type) {
+		case *BuiltinFunctionWithMethods:
+			if key < BuiltinEnd_ {
+				value = t.Copy()
+			}
+		case *BuiltinObjType:
+			// its id pinned once — never written by each Build (the
+			// same object read by other runs)
+			if t.builtinType != key {
+				t.builtinType = key
+			}
+			if key < BuiltinEnd_ {
+				value = t.Copy().(*BuiltinObjType)
+			}
+		case *BuiltinFunction:
+			if !t.AcceptMethodsDisabled {
+				value = AddMethod(value)
+			}
+		case MethodCaller:
+		case *Function:
+			f := NewFunc(t.Name(), t.Module)
+			if t.Header == nil {
+				f.defaul = t
+			} else {
+				f.AddMethodByTypes(nil, t.ParamTypes(), f, false, nil)
+			}
+		default:
+			if cma, _ := value.(CanCallerObjectMethodsEnabler); cma == nil || !cma.MethodsDisabled() {
+				if cwm, _ := value.(*Func); cwm == nil {
+					var module *ModuleSpec
+					switch t := value.(type) {
+					case ModuleGetter:
+						module = t.GetModule()
 					}
+
+					f := NewFunc(value.ToString(), module)
+
+					_ = SplitCaller(nil, value, func(co CallerObject, types ParamsTypes) error {
+						if types == nil {
+							f.defaul = co
+						} else {
+							_ = f.AddMethodByTypes(nil, types, co, false, nil)
+						}
+						return nil
+					}, func(co CallerObject) error {
+						f.defaul = co
+						return nil
+					})
+					value = f
 				}
 			}
 		}
-		cp[key] = value
 	}
-	return cp
+	return value
 }
 
 func (m BuiltinObjectsMap) Append(obj ...Object) BuiltinObjectsMap {
