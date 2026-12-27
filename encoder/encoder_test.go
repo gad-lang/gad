@@ -126,7 +126,7 @@ func testBytecodeConstants(t *testing.T, vm *gad.VM, expected, decoded []gad.Obj
 	}
 
 	for i := range decoded {
-		require.Equalf(t, expected[i], decoded[i],
+		require.Equalf(t, unpooled(expected[i]), unpooled(decoded[i]),
 			"constant index %d not equal want %v, got %v", i, expected[i], decoded[i])
 		require.NotNil(t, decoded[i])
 	}
@@ -318,4 +318,25 @@ func TestInterfaceEncoding(t *testing.T) {
 	require.Equal(t, "draw", got.Methods[0].Name)
 	require.Same(t, got, got.Methods[0].Iface)
 	require.True(t, i.Equal(got))
+}
+
+// unpooled is o — a compiled function: a copy of it — with no pool of
+// constants (a number of the process, never encoded: a program decoded has
+// its own).
+func unpooled(o gad.Object) gad.Object {
+	if f, ok := o.(*gad.CompiledFunction); ok && f.Pool() != 0 {
+		c := *f
+		(&gad.Bytecode{Constants: gad.Array{&c}}).SetPool(0)
+		return &c
+	}
+	return o
+}
+
+// unpooledAll is unpooled of each of objs.
+func unpooledAll(objs []gad.Object) []gad.Object {
+	out := make([]gad.Object, len(objs))
+	for i, o := range objs {
+		out[i] = unpooled(o)
+	}
+	return out
 }

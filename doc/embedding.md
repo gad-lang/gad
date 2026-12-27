@@ -339,6 +339,34 @@ stack), so reuse it too (below). The examples: `ExampleBuiltins_Set`,
 `ExampleBuiltins_Reserve`, `ExampleStaticBuiltins_With`
 (`builtins_example_test.go`).
 
+## Sessions: programs one after another sharing their state
+
+A function is compiled against the constants of its program: its instructions
+read them by index. A function of one program called by another (a global set by
+the first, read by the second; a method added to a builtin by the first) would
+read the second's constants — so each program has a **pool of constants**
+(`Bytecode.Pool`), and a function called by a program of another pool is an error
+(`ErrForeignFunction`), never a wrong constant read.
+
+A **`Session`** compiles and runs programs one after another sharing their state:
+one VM (its builtins, and the methods a program adds to them), the variables a
+program declares (the next reads them by name), the `Globals`, and **one pool of
+constants** — so a program calls the functions of those compiled before it.
+
+```go
+s := gad.NewSession(builtins, gad.CompileOptions{}, nil) // builtins: Build/With
+s.Exec(ctx, []byte(`total := 10`))
+s.Exec(ctx, []byte(`double := func(x) { return x * 2 }; met ~str(x []int) => "list"`))
+ret, err := s.Exec(ctx, []byte(`str(double(total)) + " " + str([1])`)) // "20 list"
+```
+
+`Compile` and `Run` are apart: the programs may be compiled first and run after,
+in their order; a program of another session (or compiled outside one) is never
+run by it. A run returns its `return`'s value, else its last expression's. A
+session runs one program at a time; two sessions are apart. `Eval` keeps a
+session too (compiling and running at once). Examples: `ExampleSession`,
+`ExampleSession_Compile` (`session_example_test.go`).
+
 ## Reusing a VM
 
 A `VM` is reusable. After a run you can run again; `Clear` releases references

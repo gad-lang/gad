@@ -26,6 +26,10 @@ type Bytecode struct {
 	// — name to index —: a program links it (a `.gadb`) only when each has the
 	// same index there (linkModule). Nil for a program.
 	Builtins map[string]int
+	// Pool is the pool of its constants (CompilerOptions.ConstantsPool): its
+	// functions run only by a program of it (ErrForeignFunction); 0, not
+	// known
+	Pool uint64
 }
 
 // Fprint writes constants and instructions to given Writer in a human readable form.
@@ -80,6 +84,9 @@ var (
 // CompiledFunction holds the constants and instructions to pass VM.
 type CompiledFunction struct {
 	FuncName string
+	// pool is the pool of the constants its instructions read
+	// (Bytecode.Pool); 0, not known
+	pool uint64
 
 	AllowMethods bool
 	// number of local variabls including parameters NumLocals>=NumParams
@@ -385,6 +392,7 @@ func (o *CompiledFunction) Copy() Object {
 	}
 
 	return &CompiledFunction{
+		pool:         o.pool,
 		NumLocals:    o.NumLocals,
 		Instructions: insts,
 		Free:         free,
@@ -895,4 +903,28 @@ func (o *CompiledFunction) BindTypes(vm *VM, types Object) (Object, error) {
 		}
 	}
 	return &cp, nil
+}
+
+// Pool is the pool of the constants o's instructions read (Bytecode.Pool); 0,
+// not known.
+func (o *CompiledFunction) Pool() uint64 { return o.pool }
+
+// SetPool makes p the pool of bc and of its functions (its main, its
+// constants', its modules' inits): a program decoded, or made by a host, its
+// own pool (NewConstantsPool) — a function of it run only by a program of it.
+func (bc *Bytecode) SetPool(p uint64) {
+	bc.Pool = p
+	if bc.Main != nil {
+		bc.Main.pool = p
+	}
+	for _, k := range bc.Constants {
+		if f, ok := k.(*CompiledFunction); ok {
+			f.pool = p
+		}
+	}
+	for _, m := range bc.Modules {
+		if m != nil && m.InitCompiledFunc != nil {
+			m.InitCompiledFunc.pool = p
+		}
+	}
 }

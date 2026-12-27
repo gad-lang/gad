@@ -467,6 +467,7 @@ VMLoop:
 			// a closure is its function with what it captured: its name
 			// too (a closure may be a class's method, registered by it)
 			newFn := &CompiledFunction{
+				pool:           fn.pool,
 				FuncName:       fn.FuncName,
 				AllowMethods:   fn.AllowMethods,
 				ReturnVars:     fn.ReturnVars,

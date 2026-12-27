@@ -75,6 +75,8 @@ func (r *Eval) SymbolTable() *SymbolTable {
 // Run Bytecode and returns last value on stack.
 func (r *Eval) Run(ctx context.Context, bytecode *Bytecode) (ret Object, err error) {
 	r.Opts.Constants = bytecode.Constants
+	// the next scripts continue its pool of constants
+	r.Opts.ConstantsPool = bytecode.Pool
 	r.fixOpPop(bytecode)
 	r.VM.SetBytecode(bytecode)
 

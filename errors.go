@@ -105,6 +105,12 @@ var (
 	// ErrType represents a type error.
 	ErrType = &Error{Name: "TypeError"}
 
+	// ErrForeignFunction is a function called by a program of another pool
+	// of constants than its own (Bytecode.Pool): its constants not those
+	// the VM runs with — a function of a program run before, not of its
+	// Session.
+	ErrForeignFunction = &Error{Name: "ForeignFunctionError"}
+
 	// ErrArgument represents a argument error.
 	ErrArgument = &Error{Name: "ArgumentError"}
 

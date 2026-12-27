@@ -137,10 +137,13 @@ func testEncDecBytecode(t *testing.T, script string, opts *testopts, expected ga
 
 func testDecodedBytecodeEqual(t *testing.T, builtins *gad.StaticBuiltins, expected, got *gad.Bytecode) {
 	t.Helper()
+	// the pools of constants: numbers of the process, never encoded
+	expected.SetPool(0)
+	got.SetPool(0)
 	msg := fmt.Sprintf("actual:%s\ndecoded:%s\n", expected, got)
 
 	testBytecodeConstants(t, gad.NewVM(builtins, expected).Init(), expected.Constants, got.Constants)
-	compare.Equal(t, expected.Main, got.Main, msg)
+	compare.Equal(t, unpooled(expected.Main), unpooled(got.Main), msg)
 	require.Equal(t, expected.NumModules, got.NumModules, msg)
 	if expected.FileSet == nil {
 		require.Nil(t, got.FileSet, msg)

@@ -101,6 +101,11 @@ func (inv *Invoker) Release() {
 
 // Invoke invokes the callee object with the given arguments.
 func (inv *Invoker) Invoke(args Args, namedArgs *NamedArgs) (Object, error) {
+	if cf, ok := inv.callee.(*CompiledFunction); ok {
+		if err := inv.vm.Foreign(cf); err != nil {
+			return Nil, err
+		}
+	}
 	if inv.child == nil {
 		inv.acquire(false)
 	}
@@ -212,6 +217,10 @@ func (inv *Invoker) Caller(args Args, namedArgs *NamedArgs) (VMCaller, error) {
 
 do:
 	if inv.isCompiled {
+		// a function of another program's constants: never run (Foreign)
+		if err := inv.vm.Foreign(inv.callee.(*CompiledFunction)); err != nil {
+			return nil, err
+		}
 		if inv.child == nil {
 			inv.acquire(false)
 		}

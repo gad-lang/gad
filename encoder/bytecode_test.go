@@ -140,10 +140,13 @@ export{
 
 func testBytecodesEqual(t *testing.T, want, got *gad.Bytecode) {
 	t.Helper()
+	// the pools of constants: numbers of the process, never encoded
+	want.SetPool(0)
+	got.SetPool(0)
 
 	require.Equal(t, want.FileSet, got.FileSet)
-	require.Equal(t, want.Main, got.Main)
-	require.Equalf(t, want.Constants, got.Constants,
+	require.Equal(t, unpooled(want.Main), unpooled(got.Main))
+	require.Equalf(t, unpooledAll(want.Constants), unpooledAll(got.Constants),
 		"expected:%s\nactual:%s", tests.Sdump(want.Constants), tests.Sdump(want.Constants))
 	testBytecodeConstants(t, NewVM(got).Init(), want.Constants, got.Constants)
 	require.Equal(t, want.NumModules, got.NumModules)

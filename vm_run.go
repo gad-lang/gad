@@ -132,8 +132,12 @@ func (vm *VM) RunCompiledFunctionOpts(
 	if vm.bytecode == nil {
 		return nil, errors.New("invalid Bytecode")
 	}
+	if err := vm.Foreign(f); err != nil {
+		return nil, err
+	}
 
 	vm.bytecode = &Bytecode{
+		Pool:       vm.bytecode.Pool,
 		FileSet:    vm.bytecode.FileSet,
 		Constants:  vm.constants,
 		Main:       f,

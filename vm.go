@@ -1345,6 +1345,9 @@ func storeArgs(buf *[3]Array, args Args) Args {
 }
 
 func (vm *VM) xOpCallCompiled(cfunc *CompiledFunction, numArgs int, flags OpCallFlag) (err error) {
+	if cfunc.pool != 0 && cfunc.pool != vm.bytecode.Pool && vm.bytecode.Pool != 0 {
+		return vm.foreign(cfunc)
+	}
 	var (
 		basePointer = vm.sp - numArgs
 		numLocals   = cfunc.NumLocals
@@ -1945,6 +1948,7 @@ func (v *vmPool) _acquire(vm *VM, cf *CompiledFunction) *VM {
 
 	vm.bytecode.FileSet = v.root.bytecode.FileSet
 	vm.bytecode.Constants = v.root.bytecode.Constants
+	vm.bytecode.Pool = v.root.bytecode.Pool
 	vm.bytecode.NumModules = v.root.bytecode.NumModules
 	vm.bytecode.Modules = v.root.bytecode.Modules
 	vm.bytecode.Main = cf
@@ -2155,4 +2159,24 @@ func (vm *VM) OwnType(t *Type) (*Type, error) {
 		}
 	}
 	return c, nil
+}
+
+// foreign is the error of the function cf called by the VM, of another pool
+// of constants (ErrForeignFunction).
+func (vm *VM) foreign(cf *CompiledFunction) error {
+	name := cf.FuncName
+	if name == "" {
+		name = "a function"
+	}
+	return ErrForeignFunction.NewError(name + " is of another program's constants than the one running " +
+		"(compile the programs that share functions in one Session)")
+}
+
+// Foreign says the VM may not run cf: of another pool of constants than its
+// program's (ErrForeignFunction).
+func (vm *VM) Foreign(cf *CompiledFunction) error {
+	if cf != nil && cf.pool != 0 && vm.bytecode != nil && vm.bytecode.Pool != 0 && cf.pool != vm.bytecode.Pool {
+		return vm.foreign(cf)
+	}
+	return nil
 }

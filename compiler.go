@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/gad-lang/gad/parser"
 	"github.com/gad-lang/gad/parser/ast"
@@ -55,11 +56,20 @@ var (
 // errSkip is a sentinel error for compiler.
 var errSkip = errors.New("skip")
 
+// constantsPools numbers the pools of constants (NewConstantsPool).
+var constantsPools atomic.Uint64
+
+// NewConstantsPool is a new pool of constants (CompilerOptions.ConstantsPool):
+// the programs compiled in it may call one another's functions.
+func NewConstantsPool() uint64 { return constantsPools.Add(1) }
+
 type (
 	CompileStack []ast.Node
 
 	// Compiler compiles the AST into a bytecode.
 	Compiler struct {
+		// constsPool is the pool of its constants (Bytecode.Pool)
+		constsPool   uint64
 		parent       *Compiler
 		file         *source.File
 		constants    []Object
@@ -143,11 +153,17 @@ type (
 
 	// CompilerOptions represents customizable options for Compile().
 	CompilerOptions struct {
-		Context             context.Context
-		EmbededdMap         *EmbeddedMap
-		ModuleMap           *ModuleMap
-		ModuleFile          string
-		Constants           []Object
+		Context     context.Context
+		EmbededdMap *EmbeddedMap
+		ModuleMap   *ModuleMap
+		ModuleFile  string
+		Constants   []Object
+		// ConstantsPool is the pool of constants Constants continue (a
+		// Bytecode's Pool: a Session's programs share one); 0 with no
+		// Constants, a new pool — its functions called by a program of
+		// another pool an error (ErrForeignFunction), never constants read
+		// of the wrong pool; 0 with Constants, a pool not known (not checked)
+		ConstantsPool       uint64
 		Trace               io.Writer
 		TraceParser         bool
 		TraceCompiler       bool
@@ -330,7 +346,13 @@ func NewCompiler(st *SymbolTable, module *ModuleSpec, file *source.File, opts Co
 		trace = opts.Trace
 	}
 
+	pool := opts.ConstantsPool
+	if pool == 0 && len(opts.Constants) == 0 {
+		pool = NewConstantsPool()
+	}
+
 	c := &Compiler{
+		constsPool:    pool,
 		file:          file,
 		constants:     opts.Constants,
 		constsCache:   opts.constsCache,
@@ -617,10 +639,27 @@ func (c *Compiler) Bytecode() *Bytecode {
 		Main:       cf,
 		NumModules: c.moduleStore.count,
 		Modules:    make([]*ModuleSpec, c.moduleStore.count),
+		Pool:       c.constsPool,
+	}
+	// its functions of its pool — those of a program before it in a
+	// Session are of it already; one a compile of its own made (the
+	// optimizer's) taken into its constants is now of it
+	if c.constsPool != 0 {
+		cf.pool = c.constsPool
+		for _, k := range c.constants {
+			if f, ok := k.(*CompiledFunction); ok {
+				f.pool = c.constsPool
+			}
+		}
 	}
 
 	for i, item := range c.moduleStore.items {
 		bc.Modules[i] = item.ModuleSpec
+		// a module's init compiled by a compile of its own: of the program's
+		// pool too
+		if c.constsPool != 0 && item.ModuleSpec != nil && item.ModuleSpec.InitCompiledFunc != nil {
+			item.ModuleSpec.InitCompiledFunc.pool = c.constsPool
+		}
 	}
 
 	return bc
