@@ -6,6 +6,7 @@ package gad
 
 import (
 	"fmt"
+	"reflect"
 	"sort"
 	"sync"
 )
@@ -515,6 +516,9 @@ type StaticBuiltins struct {
 	// it, changed by it and its sub-VMs); nil, a table VMs share — never
 	// changed
 	owner *VM
+	// hostShared are the objects a host shares with its VMs in its dicts,
+	// arrays, modules (inHostDict), as the table was built
+	hostShared map[Object]struct{}
 	// source is the shared table an owned one was made of, copies its
 	// copies by their originals there (a reference kept from before — l :=
 	// len — remapped)
@@ -820,6 +824,7 @@ func (b *Builtins) buildWithCopies() (s *StaticBuiltins, copies map[Object]Objec
 		}
 	}
 	s.buildOpMethoded()
+	s.hostShared = hostSharedOf(s.builtins.Objects)
 	return s, copies
 }
 
@@ -1670,22 +1675,98 @@ func isProcessKey(key BuiltinType) bool {
 	return ok
 }
 
-// inHostDict says o is a member of a dict a host Set (shared with every VM
-// of its table on purpose): never given a method nor changed by a VM.
+// inHostDict says o is an object a host shared with the VMs of its table —
+// in a dict, an array, a module of it, at any depth, when it was built
+// (hostShared: a snapshot, never what a dict holds now) —: never given a
+// method nor changed by a VM.
 func (b *StaticBuiltins) inHostDict(o Object) bool {
-	switch o.(type) {
-	case *BuiltinObjType, *BuiltinFunctionWithMethods, *Func, *Type, *BuiltinFunction, *Function:
-	default:
+	if !identityObject(o) {
 		return false
 	}
-	for k, x := range b.builtins.Objects {
-		if d, ok := x.(Dict); ok && !isProcessKey(k) {
-			for _, m := range d {
-				if m == o {
-					return true
-				}
+	_, ok := b.hostShared[o]
+	return ok
+}
+
+// identityObject says o is told by its identity (a pointer): one a map may
+// key, one a method may be added to.
+func identityObject(o Object) bool {
+	if o == nil {
+		return false
+	}
+	return reflect.ValueOf(o).Kind() == reflect.Pointer
+}
+
+// hostSharedOf are the objects with methods (or that take them) a host's
+// builtins hold — its dicts, arrays, modules, walked at any depth (each
+// container once) —, by their identity.
+func hostSharedOf(objs BuiltinObjectsMap) map[Object]struct{} {
+	out := map[Object]struct{}{}
+	seen := map[uintptr]bool{}
+	var walk func(o Object, depth int)
+	walk = func(o Object, depth int) {
+		if o == nil || depth > 32 {
+			return
+		}
+		switch v := o.(type) {
+		case Dict:
+			p := reflect.ValueOf(v).Pointer()
+			if seen[p] {
+				return
 			}
+			seen[p] = true
+			for _, m := range v {
+				walk(m, depth+1)
+			}
+			return
+		case Array:
+			if len(v) > 0 {
+				p := reflect.ValueOf(v).Pointer()
+				if seen[p] {
+					return
+				}
+				seen[p] = true
+			}
+			for _, m := range v {
+				walk(m, depth+1)
+			}
+			return
+		case *SyncDict:
+			if seen[reflect.ValueOf(v).Pointer()] {
+				return
+			}
+			seen[reflect.ValueOf(v).Pointer()] = true
+			for _, m := range v.Value {
+				walk(m, depth+1)
+			}
+			return
+		case StdModuleData:
+			walk(v.Vars, depth+1)
+			walk(v.Consts, depth+1)
+			walk(v.Funcs, depth+1)
+			return
+		case *StdModuleData:
+			walk(v.Vars, depth+1)
+			walk(v.Consts, depth+1)
+			walk(v.Funcs, depth+1)
+			return
+		}
+		if !identityObject(o) {
+			return
+		}
+		switch o.(type) {
+		case MethodAdder, IndexMethodAdder, *Type, MethodCaller:
+			out[o] = struct{}{}
 		}
 	}
-	return false
+	for k, o := range objs {
+		if isProcessKey(k) {
+			continue
+		}
+		switch o.(type) {
+		case Dict, Array, *SyncDict:
+			// what a host shares on purpose: its contents, never a VM's
+			walk(o, 0)
+		}
+	}
+	return out
 }

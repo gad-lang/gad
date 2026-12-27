@@ -536,3 +536,24 @@ func TestHostDictMembersNeverChanged(t *testing.T) {
 		t.Fatalf("the host's data: %q %v", got, shared["data"])
 	}
 }
+
+// What a host shares is told by a snapshot of its builtins as they were
+// built, at any depth — a function a program takes out of the host's dict
+// first, one in a dict in it, a type in an array in it: never changed.
+func TestHostSharedSnapshot(t *testing.T) {
+	fn, deep, ty := NewFunc("fn", nil), NewFunc("deep", nil), NewType("listed")
+	shared := Dict{"f": fn, "inner": Dict{"g": deep}, "list": Array{ty}}
+	b := NewBuiltins().Set("host", shared)
+	for _, src := range []string{
+		`h := host; f := h.f; delete h.f; addMethod(f, func(x int) => 1); return 1`,
+		`h := host; i := h.inner; addMethod(i.g, func(x int) => 1); return 1`,
+		`h := host; T := h.list[0]; T.x = 1; return 1`,
+	} {
+		if got := runWith(t, b, src); !strings.HasPrefix(got, "error") {
+			t.Errorf("%s: %q", src, got)
+		}
+	}
+	if fn.Methods.hasMethod || deep.Methods.hasMethod || ty.Static != nil && ty.Static["x"] != nil {
+		t.Fatal("a host's shared object changed")
+	}
+}
