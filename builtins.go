@@ -849,12 +849,6 @@ func (m BuiltinObjectsMap) buildCopies() (BuiltinObjectsMap, map[Object]Object) 
 		}
 	}
 	for key, value := range cp {
-		// a namespace of the process's (gad, time) is the copy's own, its
-		// members the copies; one a host Set (its own, shared with its VMs
-		// on purpose — a dict its programs fill for it to read) as it is
-		if _, ok := (*processTable)[key]; !ok {
-			continue
-		}
 		switch d := value.(type) {
 		case StdModuleData:
 			cp[key] = d.withCopies(copies)
@@ -862,7 +856,13 @@ func (m BuiltinObjectsMap) buildCopies() (BuiltinObjectsMap, map[Object]Object) 
 			c := d.withCopies(copies)
 			cp[key] = &c
 		case Dict:
-			cp[key] = dictWithCopies(d, copies)
+			// a namespace of the process's (gad) is the copy's own, its
+			// members the copies; a dict a host Set is its own, shared with
+			// its VMs on purpose (its programs fill it for it to read) — its
+			// members never changed by a VM (OwnObject, OwnType)
+			if isProcessKey(key) {
+				cp[key] = dictWithCopies(d, copies)
+			}
 		}
 	}
 	return cp, copies
@@ -1606,13 +1606,13 @@ func (b *StaticBuiltins) holdsObject(o Object) bool {
 		}
 		return false
 	}
-	for _, x := range b.builtins.Objects {
+	for k, x := range b.builtins.Objects {
 		if x == o {
 			return true
 		}
 		switch d := x.(type) {
 		case Dict:
-			if in(d) {
+			if isProcessKey(k) && in(d) {
 				return true
 			}
 		case StdModuleData:
@@ -1639,14 +1639,15 @@ func (b *StaticBuiltins) holds(t, r *Type) bool {
 		}
 		return false
 	}
-	for _, o := range b.builtins.Objects {
+	for k, o := range b.builtins.Objects {
 		switch x := o.(type) {
 		case *Type:
 			if x == t || x == r {
 				return true
 			}
 		case Dict:
-			if in(x) {
+			// a host's dict: shared, never the VM's to change
+			if isProcessKey(k) && in(x) {
 				return true
 			}
 		case StdModuleData:
@@ -1656,6 +1657,33 @@ func (b *StaticBuiltins) holds(t, r *Type) bool {
 		case *StdModuleData:
 			if in(x.Vars) || in(x.Consts) || in(x.Funcs) {
 				return true
+			}
+		}
+	}
+	return false
+}
+
+// isProcessKey says the builtin key is the process's (in BuiltinObjects: gad's
+// namespace), not one a host Set.
+func isProcessKey(key BuiltinType) bool {
+	_, ok := (*processTable)[key]
+	return ok
+}
+
+// inHostDict says o is a member of a dict a host Set (shared with every VM
+// of its table on purpose): never given a method nor changed by a VM.
+func (b *StaticBuiltins) inHostDict(o Object) bool {
+	switch o.(type) {
+	case *BuiltinObjType, *BuiltinFunctionWithMethods, *Func, *Type, *BuiltinFunction, *Function:
+	default:
+		return false
+	}
+	for k, x := range b.builtins.Objects {
+		if d, ok := x.(Dict); ok && !isProcessKey(k) {
+			for _, m := range d {
+				if m == o {
+					return true
+				}
 			}
 		}
 	}

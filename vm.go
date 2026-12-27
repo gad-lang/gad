@@ -2052,6 +2052,9 @@ func (vm *VM) ownBuiltins() map[Object]Object {
 // it at once), the target remapped to its copy —; an object of the process
 // out of its table refused.
 func (vm *VM) OwnObject(o Object) (Object, error) {
+	if vm.Builtins.inHostDict(o) {
+		return nil, ErrNotIndexAssignable.NewError(o.ToString() + ": of a host's dict, shared with every VM: never changed by a VM")
+	}
 	switch t := o.(type) {
 	case *Type:
 		return vm.OwnType(t)
@@ -2137,7 +2140,10 @@ func (vm *VM) OwnType(t *Type) (*Type, error) {
 				}
 			}
 		case Dict:
-			swap(x)
+			// a host's dict: shared, never changed by a VM
+			if isProcessKey(k) {
+				swap(x)
+			}
 		case StdModuleData:
 			swap(x.Vars)
 			swap(x.Consts)

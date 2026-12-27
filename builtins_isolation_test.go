@@ -511,3 +511,28 @@ func TestHostDictShared(t *testing.T) {
 		t.Fatalf("gad's namespace shared: %s", got)
 	}
 }
+
+// What is in a host's dict (shared with every VM on purpose) never takes a
+// method nor a static from a VM — an error —; its data a program writes
+// for the host as before.
+func TestHostDictMembersNeverChanged(t *testing.T) {
+	ty := NewType("hostType")
+	fn := NewFunc("hostFn", nil)
+	shared := Dict{"T": ty, "f": fn}
+	b := NewBuiltins().Set("host", shared)
+	for _, src := range []string{
+		`h := host; addMethod(h.f, func(x int) => 1); return 1`,
+		`h := host; T := h.T; T.x = 1; return 1`,
+		`h := host; addMethod(h.T, func(x int) => 1); return 1`,
+	} {
+		if got := runWith(t, b, src); !strings.HasPrefix(got, "error") {
+			t.Errorf("%s: %q", src, got)
+		}
+	}
+	if ty.Static != nil && ty.Static["x"] != nil || fn.Methods.hasMethod {
+		t.Fatal("a host's dict's member changed")
+	}
+	if got := runWith(t, b, `h := host; h["data"] = 3; return 1`); got != "1" || shared["data"] != Int(3) {
+		t.Fatalf("the host's data: %q %v", got, shared["data"])
+	}
+}
