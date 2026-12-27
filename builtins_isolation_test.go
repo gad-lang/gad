@@ -576,3 +576,30 @@ func TestHostSnapshotSurvivesOwnTable(t *testing.T) {
 		t.Fatal("a function in a host's key-value array not in the snapshot")
 	}
 }
+
+// The snapshot kept by With; a deep nesting and a cycle in a host's
+// containers walked (no depth cut, ending).
+func TestHostSnapshotWithAndDepth(t *testing.T) {
+	fn := NewFunc("deepest", nil)
+	var nest Object = Dict{"f": fn}
+	for i := 0; i < 100; i++ {
+		nest = Array{nest}
+	}
+	cyc := Dict{}
+	cyc["self"] = cyc
+	kv := &KeyValue{K: Str("k")}
+	kv.V = KeyValueArray{kv}
+	b := NewBuiltins().Set("host", Dict{"nest": nest, "cyc": cyc, "kv": kv})
+	b.Reserve("ctx")
+	s := b.Build()
+	if _, ok := s.hostShared[fn]; !ok {
+		t.Fatal("a function 100 levels down not in the snapshot")
+	}
+	w, err := s.WithNames(map[string]Object{"ctx": Int(1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := w.hostShared[fn]; !ok {
+		t.Fatal("With lost the snapshot")
+	}
+}

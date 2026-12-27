@@ -733,8 +733,11 @@ func (b *StaticBuiltins) With(objs map[BuiltinType]Object) (*StaticBuiltins, err
 	}
 	// built as Build does: the objects with methods copied deep (a method a
 	// context's program adds — met — never another context's), the
-	// operators' cache of the copy
-	return (&Builtins{Objects: src, NameSet: tb.NameSet, last: tb.last, own: true}).Build(), nil
+	// operators' cache of the copy; what the host shared as b was built
+	// kept
+	out := (&Builtins{Objects: src, NameSet: tb.NameSet, last: tb.last, own: true}).Build()
+	out.inheritShared(b)
+	return out, nil
 }
 
 // WithNames is With of the reserved builtins by their names.
@@ -1593,9 +1596,7 @@ func (b *StaticBuiltins) private(owner *VM) (*StaticBuiltins, map[Object]Object)
 	// what the host shared as the shared table was built — never what its
 	// containers hold now (a program may have taken things out of them) —,
 	// with what they hold now
-	for o := range b.hostShared {
-		s.hostShared[o] = struct{}{}
-	}
+	s.inheritShared(b)
 	if s.builtins.typeCopies == nil {
 		s.builtins.typeCopies = map[*Type]*Type{}
 	}
@@ -1703,110 +1704,107 @@ func identityObject(o Object) bool {
 }
 
 // hostSharedOf are the objects with methods (or that take them) a host's
-// builtins hold — its dicts, arrays, modules, walked at any depth (each
-// container once) —, by their identity.
+// builtins hold — its dicts, arrays, key-value arrays, sync dicts, modules,
+// walked at any depth by a worklist (each container once: no depth cut, no
+// recursion) —, by their identity.
 func hostSharedOf(objs BuiltinObjectsMap) map[Object]struct{} {
 	out := map[Object]struct{}{}
 	// the containers walked: by their pointer and length (two arrays may
-	// share a backing array)
+	// share a backing array) and kind
 	type mark struct {
-		p uintptr
-		n int
+		p    uintptr
+		n    int
+		kind int
 	}
 	seen := map[mark]bool{}
-	var walk func(o Object, depth int)
-	walk = func(o Object, depth int) {
-		if o == nil || depth > 32 {
-			return
+	first := func(m mark) bool {
+		if seen[m] {
+			return false
+		}
+		seen[m] = true
+		return true
+	}
+	var work []Object
+	for k, o := range objs {
+		if isProcessKey(k) {
+			continue
+		}
+		switch o.(type) {
+		case Dict, Array, *SyncDict, KeyValueArray, *KeyValue, StdModuleData, *StdModuleData:
+			// what a host shares on purpose: its contents, never a VM's
+			work = append(work, o)
+		}
+	}
+	for len(work) > 0 {
+		o := work[len(work)-1]
+		work = work[:len(work)-1]
+		if o == nil {
+			continue
 		}
 		switch v := o.(type) {
 		case Dict:
-			k := mark{reflect.ValueOf(v).Pointer(), -1}
-			if seen[k] {
-				return
+			if first(mark{reflect.ValueOf(v).Pointer(), len(v), 1}) {
+				for _, m := range v {
+					work = append(work, m)
+				}
 			}
-			seen[k] = true
-			for _, m := range v {
-				walk(m, depth+1)
-			}
-			return
+			continue
 		case Array:
-			if len(v) > 0 {
-				k := mark{reflect.ValueOf(v).Pointer(), len(v)}
-				if seen[k] {
-					return
-				}
-				seen[k] = true
+			if len(v) == 0 || first(mark{reflect.ValueOf(v).Pointer(), len(v), 2}) {
+				work = append(work, v...)
 			}
-			for _, m := range v {
-				walk(m, depth+1)
-			}
-			return
-		case *KeyValue:
-			walk(v.K, depth+1)
-			walk(v.V, depth+1)
-			return
+			continue
 		case KeyValueArray:
-			if len(v) > 0 {
-				k := mark{reflect.ValueOf(v).Pointer(), len(v)}
-				if seen[k] {
-					return
-				}
-				seen[k] = true
-			}
-			for _, kv := range v {
-				if kv != nil {
-					walk(kv.K, depth+1)
-					walk(kv.V, depth+1)
+			if len(v) == 0 || first(mark{reflect.ValueOf(v).Pointer(), len(v), 3}) {
+				for _, kv := range v {
+					if kv != nil {
+						work = append(work, kv)
+					}
 				}
 			}
-			return
+			continue
+		case *KeyValue:
+			if first(mark{reflect.ValueOf(v).Pointer(), 0, 4}) {
+				work = append(work, v.K, v.V)
+			}
+			continue
 		case *SyncDict:
-			k := mark{reflect.ValueOf(v).Pointer(), -2}
-			if seen[k] {
-				return
+			if first(mark{reflect.ValueOf(v).Pointer(), 0, 5}) {
+				// its values read under its lock, walked after
+				v.mu.RLock()
+				for _, m := range v.Value {
+					work = append(work, m)
+				}
+				v.mu.RUnlock()
 			}
-			seen[k] = true
-			// its values read under its lock, walked after (a cycle never
-			// locks it again)
-			v.mu.RLock()
-			vals := make([]Object, 0, len(v.Value))
-			for _, m := range v.Value {
-				vals = append(vals, m)
-			}
-			v.mu.RUnlock()
-			for _, m := range vals {
-				walk(m, depth+1)
-			}
-			return
+			continue
 		case StdModuleData:
-			walk(v.Vars, depth+1)
-			walk(v.Consts, depth+1)
-			walk(v.Funcs, depth+1)
-			return
+			work = append(work, v.Vars, v.Consts, v.Funcs)
+			continue
 		case *StdModuleData:
-			walk(v.Vars, depth+1)
-			walk(v.Consts, depth+1)
-			walk(v.Funcs, depth+1)
-			return
+			if first(mark{reflect.ValueOf(v).Pointer(), 0, 6}) {
+				work = append(work, v.Vars, v.Consts, v.Funcs)
+			}
+			continue
 		}
 		if !identityObject(o) {
-			return
+			continue
 		}
 		switch o.(type) {
 		case MethodAdder, IndexMethodAdder, *Type, MethodCaller:
 			out[o] = struct{}{}
 		}
 	}
-	for k, o := range objs {
-		if isProcessKey(k) {
-			continue
-		}
-		switch o.(type) {
-		case Dict, Array, *SyncDict, KeyValueArray:
-			// what a host shares on purpose: its contents, never a VM's
-			walk(o, 0)
-		}
-	}
 	return out
+}
+
+// inheritShared adds to b's snapshot of what a host shares the one of src,
+// the table it was derived of (private, With): never lost by deriving.
+func (b *StaticBuiltins) inheritShared(src *StaticBuiltins) {
+	if b.hostShared == nil {
+		b.hostShared = map[Object]struct{}{}
+	}
+	for o := range src.hostShared {
+		b.hostShared[o] = struct{}{}
+	}
 }
