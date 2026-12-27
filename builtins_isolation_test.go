@@ -494,3 +494,20 @@ func TestKeptReferenceRemapped(t *testing.T) {
 		t.Fatal("the shared table's len changed")
 	}
 }
+
+// A dict a host Set is its own, shared with its VMs on purpose: what a
+// program writes in it the host reads after the run (a namespace of the
+// process's — gad — is still each VM's).
+func TestHostDictShared(t *testing.T) {
+	shared := Dict{}
+	b := NewBuiltins().Set("out", shared)
+	if got := runWith(t, b, `o := out; o["x"] = 1; m := gad; m.mine = 2; return 1`); got != "1" {
+		t.Fatal(got)
+	}
+	if shared["x"] != Int(1) {
+		t.Fatalf("the host's dict not written: %v", shared)
+	}
+	if got := runWith(t, NewBuiltins(), `m := gad; return m.mine == nil`); got != "true" {
+		t.Fatalf("gad's namespace shared: %s", got)
+	}
+}

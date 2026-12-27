@@ -849,6 +849,12 @@ func (m BuiltinObjectsMap) buildCopies() (BuiltinObjectsMap, map[Object]Object) 
 		}
 	}
 	for key, value := range cp {
+		// a namespace of the process's (gad, time) is the copy's own, its
+		// members the copies; one a host Set (its own, shared with its VMs
+		// on purpose — a dict its programs fill for it to read) as it is
+		if _, ok := (*processTable)[key]; !ok {
+			continue
+		}
 		switch d := value.(type) {
 		case StdModuleData:
 			cp[key] = d.withCopies(copies)
@@ -856,7 +862,6 @@ func (m BuiltinObjectsMap) buildCopies() (BuiltinObjectsMap, map[Object]Object) 
 			c := d.withCopies(copies)
 			cp[key] = &c
 		case Dict:
-			// a namespace of a dict (gad): its own, its members the copies
 			cp[key] = dictWithCopies(d, copies)
 		}
 	}
