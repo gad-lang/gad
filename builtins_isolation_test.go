@@ -557,3 +557,22 @@ func TestHostSharedSnapshot(t *testing.T) {
 		t.Fatal("a host's shared object changed")
 	}
 }
+
+// The snapshot of what a host shares survives the VM's table becoming its
+// own after a program took a function out of the host's dict: a change to
+// a native between (making the table the VM's) never lets it change it.
+func TestHostSnapshotSurvivesOwnTable(t *testing.T) {
+	fn := NewFunc("fn", nil)
+	shared := Dict{"f": fn, "kv": KeyValueArray{{K: Str("g"), V: NewFunc("g", nil)}}}
+	b := NewBuiltins().Set("host", shared)
+	src := `h := host; f := h.f; delete h.f; met ~str(x []int) => "S"; addMethod(f, func(x int) => 1); return 1`
+	if got := runWith(t, b, src); !strings.HasPrefix(got, "error") {
+		t.Fatalf("a host's function changed after the table became the VM's: %q", got)
+	}
+	if fn.Methods.hasMethod {
+		t.Fatal("the host's function changed")
+	}
+	if _, ok := b.Build().hostShared[shared["kv"].(KeyValueArray)[0].V]; !ok {
+		t.Fatal("a function in a host's key-value array not in the snapshot")
+	}
+}

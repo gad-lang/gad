@@ -1590,6 +1590,12 @@ func (b *StaticBuiltins) private(owner *VM) (*StaticBuiltins, map[Object]Object)
 	s, copies := (&Builtins{Objects: objs, NameSet: tb.NameSet, last: tb.last, own: true}).buildWithCopies()
 	s.owner = owner
 	s.source, s.copies = b, copies
+	// what the host shared as the shared table was built — never what its
+	// containers hold now (a program may have taken things out of them) —,
+	// with what they hold now
+	for o := range b.hostShared {
+		s.hostShared[o] = struct{}{}
+	}
 	if s.builtins.typeCopies == nil {
 		s.builtins.typeCopies = map[*Type]*Type{}
 	}
@@ -1701,7 +1707,13 @@ func identityObject(o Object) bool {
 // container once) —, by their identity.
 func hostSharedOf(objs BuiltinObjectsMap) map[Object]struct{} {
 	out := map[Object]struct{}{}
-	seen := map[uintptr]bool{}
+	// the containers walked: by their pointer and length (two arrays may
+	// share a backing array)
+	type mark struct {
+		p uintptr
+		n int
+	}
+	seen := map[mark]bool{}
 	var walk func(o Object, depth int)
 	walk = func(o Object, depth int) {
 		if o == nil || depth > 32 {
@@ -1709,33 +1721,61 @@ func hostSharedOf(objs BuiltinObjectsMap) map[Object]struct{} {
 		}
 		switch v := o.(type) {
 		case Dict:
-			p := reflect.ValueOf(v).Pointer()
-			if seen[p] {
+			k := mark{reflect.ValueOf(v).Pointer(), -1}
+			if seen[k] {
 				return
 			}
-			seen[p] = true
+			seen[k] = true
 			for _, m := range v {
 				walk(m, depth+1)
 			}
 			return
 		case Array:
 			if len(v) > 0 {
-				p := reflect.ValueOf(v).Pointer()
-				if seen[p] {
+				k := mark{reflect.ValueOf(v).Pointer(), len(v)}
+				if seen[k] {
 					return
 				}
-				seen[p] = true
+				seen[k] = true
 			}
 			for _, m := range v {
 				walk(m, depth+1)
 			}
 			return
+		case *KeyValue:
+			walk(v.K, depth+1)
+			walk(v.V, depth+1)
+			return
+		case KeyValueArray:
+			if len(v) > 0 {
+				k := mark{reflect.ValueOf(v).Pointer(), len(v)}
+				if seen[k] {
+					return
+				}
+				seen[k] = true
+			}
+			for _, kv := range v {
+				if kv != nil {
+					walk(kv.K, depth+1)
+					walk(kv.V, depth+1)
+				}
+			}
+			return
 		case *SyncDict:
-			if seen[reflect.ValueOf(v).Pointer()] {
+			k := mark{reflect.ValueOf(v).Pointer(), -2}
+			if seen[k] {
 				return
 			}
-			seen[reflect.ValueOf(v).Pointer()] = true
+			seen[k] = true
+			// its values read under its lock, walked after (a cycle never
+			// locks it again)
+			v.mu.RLock()
+			vals := make([]Object, 0, len(v.Value))
 			for _, m := range v.Value {
+				vals = append(vals, m)
+			}
+			v.mu.RUnlock()
+			for _, m := range vals {
 				walk(m, depth+1)
 			}
 			return
@@ -1763,7 +1803,7 @@ func hostSharedOf(objs BuiltinObjectsMap) map[Object]struct{} {
 			continue
 		}
 		switch o.(type) {
-		case Dict, Array, *SyncDict:
+		case Dict, Array, *SyncDict, KeyValueArray:
 			// what a host shares on purpose: its contents, never a VM's
 			walk(o, 0)
 		}
