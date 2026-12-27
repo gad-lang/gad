@@ -511,9 +511,11 @@ var BuiltinsMap = map[string]BuiltinType{
 type StaticBuiltins struct {
 	// typesMu guards the copies of the types made on demand (VM.OwnType)
 	typesMu sync.Mutex
-	// isPrivate: one VM's (VM.OwnType) — changed by it, never shared
-	isPrivate bool
-	builtins  *Builtins
+	// owner is the root VM whose own table this is (VM.OwnObject: made by
+	// it, changed by it and its sub-VMs); nil, a table VMs share — never
+	// changed
+	owner    *VM
+	builtins *Builtins
 	// opMethoded caches the operator builtins as callerMethoded, indexed by
 	// BuiltinType, so the binary/self-assign operator fast path avoids a map
 	// lookup on every operation. Built once (immutable after Build); operator
@@ -781,11 +783,19 @@ var buildMu sync.Mutex
 // is — what the compiled code reads them by —, the objects with methods
 // copied deep (a method a program adds — met — stays in its copy).
 func (b *Builtins) Build() (s *StaticBuiltins) {
+	s, _ = b.buildWithCopies()
+	return s
+}
+
+// buildWithCopies is Build, and the copies of the objects with methods by
+// their originals (a VM's private table: its targets remapped).
+func (b *Builtins) buildWithCopies() (s *StaticBuiltins, copies map[Object]Object) {
 	buildMu.Lock()
 	defer buildMu.Unlock()
+	objs, copies := b.Objects.buildCopies()
 	s = &StaticBuiltins{
 		builtins: &Builtins{
-			Objects: b.Objects.build(),
+			Objects: objs,
 		},
 	}
 	s.builtins.NameSet = make(map[string]BuiltinType, len(b.NameSet))
@@ -805,7 +815,7 @@ func (b *Builtins) Build() (s *StaticBuiltins) {
 		}
 	}
 	s.buildOpMethoded()
-	return s
+	return s, copies
 }
 
 type BuiltinObjectsMap map[BuiltinType]Object
@@ -814,7 +824,10 @@ func (m BuiltinObjectsMap) AddMethod(typ BuiltinType, method ...TypedCallerObjec
 	m[typ] = AddMethod(m[typ], method...)
 }
 
-func (m BuiltinObjectsMap) build() BuiltinObjectsMap {
+// buildCopies is the objects of m built for a copy (Build: each with
+// buildValue, a module's namespace given its members' copies), and the
+// copies of the objects with methods by their originals.
+func (m BuiltinObjectsMap) buildCopies() (BuiltinObjectsMap, map[Object]Object) {
 	cp := make(BuiltinObjectsMap, len(m))
 	// the copies of the objects with methods, by their originals: a module's
 	// namespace (time) given its members' copies
@@ -843,7 +856,7 @@ func (m BuiltinObjectsMap) build() BuiltinObjectsMap {
 			cp[key] = dictWithCopies(d, copies)
 		}
 	}
-	return cp
+	return cp, copies
 }
 
 // buildValue is the object of the builtin key in a copy (Build, With): a
@@ -1544,35 +1557,65 @@ func (b *StaticBuiltins) typeCopy(t *Type) *Type {
 
 // owns says t is b's own copy of a type (VM.OwnType, Build).
 func (b *StaticBuiltins) owns(t *Type) bool {
-	return t.origin != nil && b.typeCopy(t) == t
+	return b.owner != nil && t.origin != nil && b.typeCopy(t) == t
 }
 
-// private is a copy of b for one VM (VM.OwnType): its tables of objects and
-// its namespaces its own — b, shared by other VMs, never changed —, its
-// copies of the types b's.
-func (b *StaticBuiltins) private() *StaticBuiltins {
+// private is a copy of b for the root VM owner (VM.OwnObject): a Build of
+// it — its objects with methods copied deep, its namespaces with their
+// copies, its operators' cache its own, its copies of types copied again
+// (their origins kept) —, and the copies by their originals in b (the
+// targets of a change remapped). b, shared, is never changed.
+func (b *StaticBuiltins) private(owner *VM) (*StaticBuiltins, map[Object]Object) {
 	tb := b.builtins
-	cp := &Builtins{Objects: make(BuiltinObjectsMap, len(tb.Objects)), NameSet: tb.NameSet, last: tb.last, own: true,
-		typeCopies: map[*Type]*Type{}}
 	b.typesMu.Lock()
-	for r, c := range tb.typeCopies {
-		cp.typeCopies[r] = c
+	objs := make(BuiltinObjectsMap, len(tb.Objects))
+	for t, o := range tb.Objects {
+		objs[t] = o
 	}
 	b.typesMu.Unlock()
-	for t, o := range tb.Objects {
-		switch d := o.(type) {
-		case Dict:
-			o = dictWithCopies(d, nil)
-		case StdModuleData:
-			o = d.withCopies(nil)
-		case *StdModuleData:
-			c := d.withCopies(nil)
-			o = &c
-		}
-		cp.Objects[t] = o
+	s, copies := (&Builtins{Objects: objs, NameSet: tb.NameSet, last: tb.last, own: true}).buildWithCopies()
+	s.owner = owner
+	if s.builtins.typeCopies == nil {
+		s.builtins.typeCopies = map[*Type]*Type{}
 	}
-	cp.buildObjectsSlice()
-	return &StaticBuiltins{builtins: cp, opMethoded: b.opMethoded, isPrivate: true}
+	return s, copies
+}
+
+// holdsObject says b holds o: in a slot, or as a member of a namespace.
+func (b *StaticBuiltins) holdsObject(o Object) bool {
+	switch o.(type) {
+	case *BuiltinObjType, *BuiltinFunctionWithMethods, *Func, *Type, *BuiltinFunction, *Function:
+	default:
+		return false
+	}
+	in := func(d Dict) bool {
+		for _, x := range d {
+			if x == o {
+				return true
+			}
+		}
+		return false
+	}
+	for _, x := range b.builtins.Objects {
+		if x == o {
+			return true
+		}
+		switch d := x.(type) {
+		case Dict:
+			if in(d) {
+				return true
+			}
+		case StdModuleData:
+			if in(d.Vars) || in(d.Consts) || in(d.Funcs) {
+				return true
+			}
+		case *StdModuleData:
+			if in(d.Vars) || in(d.Consts) || in(d.Funcs) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // holds says b holds the type t (or its origin r): in a slot, or as a member

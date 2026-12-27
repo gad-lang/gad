@@ -417,3 +417,41 @@ func TestSharedStaticNeverChanged(t *testing.T) {
 		t.Fatal("the shared table's gad.Class replaced")
 	}
 }
+
+// VMs sharing one StaticBuiltins, at once (-race): one adding methods to
+// natives (str, len) and to a module's type (time.Time) makes the table its
+// own first — the shared one never changed —, the others' as they were.
+func TestSharedNativesNeverChanged(t *testing.T) {
+	b := NewBuiltins()
+	static := b.Build()
+	strBefore := static.Get(BuiltinStr)
+	compile := func(src string) *Bytecode {
+		res, err := Compile(NewSymbolTable(b.NameSet), []byte(src), CompileOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Bytecode
+	}
+	hack := compile(`met ~str(x int) => "HACK"; met ~len(x str) => 7; met ~time.Time(x int) => "T"; return str(1) + str(len("ab")) + time.Time(1)`)
+	plain := compile(`return str(1) + " " + str(len("ab")) + " " + typeName(time.Time(1))`)
+	var wg sync.WaitGroup
+	for i := 0; i < 24; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if i%2 == 0 {
+				if ret, err := NewVM(static, hack).Run(); err != nil || ret.ToString() != "HACKHACKT" {
+					t.Errorf("its own: %v %v", ret, err)
+				}
+				return
+			}
+			if ret, err := NewVM(static, plain).Run(); err != nil || ret.ToString() != "1 2 time" {
+				t.Errorf("another VM's: %v %v", ret, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if static.Get(BuiltinStr) != strBefore || static.owner != nil {
+		t.Fatal("the shared table changed")
+	}
+}

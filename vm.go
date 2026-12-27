@@ -2032,37 +2032,81 @@ func isStr(o Object) bool {
 	return ok
 }
 
+// ownBuiltins makes the VM's builtins its root's own table (a private copy
+// of the shared one: StaticBuiltins.private), once; the copies by their
+// originals (nil, the table its own already).
+func (vm *VM) ownBuiltins() map[Object]Object {
+	r := vm.rootVM()
+	if vm.Builtins.owner == r {
+		return nil
+	}
+	nb, copies := vm.Builtins.private(r)
+	r.Builtins = nb
+	vm.Builtins = nb
+	return copies
+}
+
+// OwnObject is the object a change of the VM's program reaches (a method
+// added, a static set): the VM's own — a builtin of its table first made
+// its own (ownBuiltins: the shared table never changed, other VMs reading
+// it at once), the target remapped to its copy —; an object of the process
+// out of its table refused.
+func (vm *VM) OwnObject(o Object) (Object, error) {
+	switch t := o.(type) {
+	case *Type:
+		return vm.OwnType(t)
+	case *BuiltinObjType:
+		o = vm.ResolveType(t)
+	}
+	switch o.(type) {
+	case *BuiltinObjType, *BuiltinFunctionWithMethods, *Func:
+		if vm.Builtins.owner != vm.rootVM() && vm.Builtins.holdsObject(o) {
+			if n, ok := vm.ownBuiltins()[o]; ok {
+				o = n
+			}
+		}
+	}
+	if IsProcessObject(o) {
+		return nil, ErrNotIndexAssignable.NewError(o.ToString() +
+			": of the process, every VM's (a VM changes its builtins' copies and its own objects)")
+	}
+	return o, nil
+}
+
 // OwnType is the VM's copy of the type t — made the first time the VM
-// changes it (a method added, a static set or deleted): never a type every
-// VM shares changed by one. Any type not the VM's own copy is taken as
-// shared (a type of the process, of a module, of reflection). The VM first
-// takes a copy of its builtins of its own (StaticBuiltins.private: the
-// shared table never changed); the slots of it that held t — its builtin,
-// its namespaces' members — hold the copy, typeof of an instance gives it
-// (ResolveType). A copy is the type still (its origin: Equal, ===, the
-// methods' keys).
+// changes it (a method added, a static set or deleted): never a type other
+// VMs share changed by one. Any type not the VM's own copy is taken as
+// shared: held by the VM's builtins (a slot, a namespace's member), it is
+// copied into the VM's own table (ownBuiltins) — typeof of an instance gives
+// it (ResolveType), a copy is the type still (its origin: Equal, ===, the
+// methods' keys) —; held outside them (a host's global, reflection's), it is
+// refused (a copy nobody would read).
 func (vm *VM) OwnType(t *Type) (*Type, error) {
 	if vm == nil || vm.Builtins == nil || t == nil {
 		return t, nil
 	}
-	if vm.Builtins.owns(t) {
+	r := t.root()
+	if vm.Builtins.owner != vm.rootVM() {
+		if !vm.Builtins.holds(t, r) && vm.Builtins.typeCopy(t) == nil {
+			return nil, ErrNotIndexAssignable.NewError("type " + t.FullName() +
+				": shared outside this VM's builtins (a host's): never changed by a VM")
+		}
+		if n, ok := vm.ownBuiltins()[t]; ok {
+			// a copy of the shared table's: its copy in the VM's own
+			return n.(*Type), nil
+		}
+	}
+	b := vm.Builtins
+	if b.owns(t) {
 		return t, nil
 	}
-	if c := vm.Builtins.typeCopy(t); c != nil {
+	if c := b.typeCopy(t); c != nil {
 		return c, nil
 	}
-	// held by the VM's builtins (its slot, a namespace's member)? else a
-	// type shared outside them (a host's global, reflection's): a copy
-	// nobody would read — refused, never written
-	r := t.root()
-	if !vm.Builtins.holds(t, r) {
+	if !b.holds(t, r) {
 		return nil, ErrNotIndexAssignable.NewError("type " + t.FullName() +
 			": shared outside this VM's builtins (a host's): never changed by a VM")
 	}
-	if !vm.Builtins.isPrivate {
-		vm.Builtins = vm.Builtins.private()
-	}
-	b := vm.Builtins
 	c := t.Copy().(*Type)
 	c.origin = r
 	b.typesMu.Lock()
