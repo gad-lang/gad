@@ -393,6 +393,19 @@ VMLoop:
 			var o Object = vm.modulesCache[vm.CurrentModuleSpec().Index]
 			vm.curFrame.fn.Return = &ObjectPtr{Value: &o}
 			continue
+		case OpCheckReturn:
+			// `func(…) <T>`: what is returned is of T, else throw.
+			if vm.runFlags&RunFlagSkipReturnTypeCheck != 0 {
+				continue
+			}
+			err := vm.checkReturn()
+			if err == nil {
+				continue
+			}
+			if err = vm.throwGenErr(err); err != nil {
+				vm.err = err
+				return
+			}
 		case OpReturn:
 			numRet := vm.curInsts[vm.ip+1]
 			bp := vm.curFrame.basePointer

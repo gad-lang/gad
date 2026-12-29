@@ -30,6 +30,11 @@ const (
 	// stored unchecked. Validation is on by default; set this flag on a hot path
 	// whose data is already known to be well-typed.
 	RunFlagSkipTypedArrayItemCheck
+	// RunFlagSkipReturnTypeCheck disables the check of what a function returns
+	// against the type its header declares (`func(…) <T>`): it is then trusted,
+	// and returned as it is. Validation is on by default; set this flag on a
+	// hot path whose code is already known to be correct.
+	RunFlagSkipReturnTypeCheck
 )
 
 // Has reports whether every bit in f is set.

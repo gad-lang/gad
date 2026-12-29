@@ -2,7 +2,7 @@
 # Type Unions and Behavioural Interfaces
 
 A **type** in Gad is a first-class value usable wherever a type is expected: a
-parameter type, a return type `<T>`, and the `::` checked cast. Besides the
+parameter type, a [return type](return_types.gad) `<T>`, and the `::` checked cast. Besides the
 concrete types (`int`, `str`, …), Gad has **type unions** and **behavioural
 interfaces**.
 

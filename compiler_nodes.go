@@ -1542,8 +1542,16 @@ func (c *Compiler) compileReturn(nd *node.Return) error {
 	}
 
 	if nd.Result == nil {
+		if c.checkReturn {
+			c.emit(nd, OpNil)
+			c.emit(nd, OpCheckReturn)
+		}
 		if c.tryCatchIndex > -1 {
 			c.emit(nd, OpFinalizer, 0)
+		}
+		if c.checkReturn {
+			c.emit(nd, OpReturn, 1)
+			return nil
 		}
 		c.emit(nd, OpReturn, 0)
 		return nil
@@ -1565,6 +1573,11 @@ func (c *Compiler) compileReturn(nd *node.Return) error {
 	} else {
 		if err := c.Compile(nd.Result); err != nil {
 			return err
+		}
+		if c.checkReturn {
+			// before the finalizers: caught by the function's own try, as
+			// `return x :: T` is
+			c.emit(nd, OpCheckReturn)
 		}
 		if c.tryCatchIndex > -1 {
 			c.emit(nd, OpFinalizer, 0)
@@ -2201,7 +2214,7 @@ func (c *Compiler) compileFunc(nd ast.Node, typ *node.FuncType, body *node.Block
 
 		for _, ident := range typ.Params.Args.Values {
 			p := &Param{}
-			if p.Name, p.TypesSymbols, err = c.nameSymbolsOfTypedIdent(nd, ident); err != nil {
+			if p.Name, p.TypesSymbols, err = c.paramSymbolsOfTypedIdent(nd, ident); err != nil {
 				return
 			}
 			params = append(params, p)
@@ -2209,7 +2222,7 @@ func (c *Compiler) compileFunc(nd ast.Node, typ *node.FuncType, body *node.Block
 
 		if typ.Params.Args.Var != nil {
 			p := &Param{Var: true}
-			if p.Name, p.TypesSymbols, err = c.nameSymbolsOfTypedIdent(nd, typ.Params.Args.Var); err != nil {
+			if p.Name, p.TypesSymbols, err = c.paramSymbolsOfTypedIdent(nd, typ.Params.Args.Var); err != nil {
 				return
 			}
 			params = append(params, p)
@@ -2217,7 +2230,7 @@ func (c *Compiler) compileFunc(nd ast.Node, typ *node.FuncType, body *node.Block
 
 		for i, name := range typ.Params.NamedArgs.Names {
 			p := &NamedParam{}
-			if p.Name, p.TypesSymbols, err = c.nameSymbolsOfTypedIdent(nd, name); err != nil {
+			if p.Name, p.TypesSymbols, err = c.paramSymbolsOfTypedIdent(nd, name); err != nil {
 				return
 			}
 
@@ -2262,6 +2275,7 @@ func (c *Compiler) compileFunc(nd ast.Node, typ *node.FuncType, body *node.Block
 
 	if typ != nil {
 		fork.variadic = typ.Params.Args.Var != nil
+		fork.checkReturn = returnTypeChecked(returnTypes)
 	}
 
 	// desugar `defer` by wrapping the body in the defer runner; mark the
@@ -3157,7 +3171,7 @@ func (c *Compiler) buildFuncHeaderObject(nd *node.FuncHeaderExpr) (*FuncHeaderOb
 			if ti == nil {
 				continue
 			}
-			name, symbols, err := c.nameSymbolsOfTypedIdent(nd, ti)
+			name, symbols, err := c.paramSymbolsOfTypedIdent(nd, ti)
 			if err != nil {
 				return nil, err
 			}
@@ -5241,6 +5255,21 @@ func (c *Compiler) helperBuildKwargsStmts(count int, get func(index int) (name *
 	return
 }
 
+// returnTypeChecked reports whether a function of the return types rets checks
+// what it returns: one type (a union is one) but `<any>`, or a list of several
+// — the number of its values, and each.
+func returnTypeChecked(rets []*ReturnVar) bool {
+	if len(rets) != 1 {
+		return len(rets) > 1
+	}
+	for _, s := range rets[0].TypesSymbols {
+		if s.Scope == ScopeBuiltin && s.Name == TAny.Name() {
+			return false
+		}
+	}
+	return len(rets[0].TypesSymbols) > 0
+}
+
 // returnTypesOf builds the compiled return-type list from the function type's
 // return idents. A bare entry ("<int>") yields an anonymous return whose type
 // is the ident itself; a typed entry ("<x int|bool>") yields a named return
@@ -5270,6 +5299,9 @@ func (c *Compiler) returnTypesOf(nd ast.Node, rets []*node.TypedIdentExpr) (type
 				return
 			}
 			rt.TypesSymbols = append(rt.TypesSymbols, syms...)
+		}
+		if ti.Nullable {
+			rt.TypesSymbols = append(rt.TypesSymbols, nilTypeSymbol())
 		}
 
 		types[i] = rt
@@ -5515,6 +5547,14 @@ func (c *Compiler) computedTypeSymbol(e node.Expr) (*SymbolInfo, error) {
 		return nil, c.Errorf(e, "the type %s: no variable", e.String())
 	}
 	return &sym.SymbolInfo, nil
+}
+
+func (c *Compiler) paramSymbolsOfTypedIdent(nd ast.Node, ti *node.TypedIdentExpr) (name string, symbols []*SymbolInfo, err error) {
+	name, symbols, err = c.nameSymbolsOfTypedIdent(nd, ti)
+	if err == nil && ti.Nullable {
+		symbols = append(symbols, nilTypeSymbol())
+	}
+	return
 }
 
 func (c *Compiler) nameSymbolsOfTypedIdent(nd ast.Node, ti *node.TypedIdentExpr) (name string, symbols []*SymbolInfo, err error) {

@@ -463,9 +463,11 @@ every binding must satisfy (see gad's `samples/type_parameters.gad`).
 
 ### Return types
 
-Declare a return type with `<ret>` after the parameter list. It documents the
-directive and participates in Gad's type checking where a concrete value is
-returned. The return type may itself be a `|` union (`<int|str>`).
+Declare a return type with `<ret>` after the parameter list, as a gad function's
+(see gad's `samples/return_types.gad`): one type, a `|` union (`<int|str>`),
+nullable (`<int?>`), or several. It documents what the directive writes: what a
+directive returns is the markup it builds, which is never checked against it; a
+value returned by code (`return x`) is.
 
 ```gadx
 @func total(items array) <int>

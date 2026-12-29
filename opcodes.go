@@ -140,6 +140,12 @@ const (
 	// `a.op(b; …)`, a key-value array, are above the operands (the
 	// options). Appended so no opcode value shifts.
 	OpBroadcast
+	// OpCheckReturn checks the value about to be returned (the top of the
+	// stack, or the variable `return = x` bound) against the return type the
+	// function declares, `func(…) <T>`: the `::` cast built in its header.
+	// Emitted only in a function declaring what it returns. Appended so no opcode
+	// value shifts.
+	OpCheckReturn
 )
 
 // OpcodeNames are string representation of opcodes.
@@ -240,6 +246,7 @@ var OpcodeNames = [...]string{
 	OpJumpNotNo:             "JUMPNOTNO",
 	OpInterfaceDefaults:     "INTERFACEDEFAULTS",
 	OpBroadcast:             "BROADCAST",
+	OpCheckReturn:           "CHECKRETURN",
 }
 
 // OpcodeOperands is the number of operands.
@@ -340,6 +347,7 @@ var OpcodeOperands = [...][]int{
 	OpJumpNotNo:             {2},    // position
 	OpInterfaceDefaults:     {2},    // number of pairs (field index, default) above the interface
 	OpBroadcast:             {1, 1}, // operator, with options (0 or 1: a key-value array above the operands)
+	OpCheckReturn:           {},     // the value returned, of the type the function declares (or throw)
 }
 
 // ReadOperands reads operands from the bytecode. Given operands slice is used to

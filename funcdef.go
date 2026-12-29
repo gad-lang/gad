@@ -4,7 +4,40 @@ import "strings"
 
 type ParamType []*SymbolInfo
 
+// nilTypeSymbol is the type of nil, one of the types of what is nullable (`x?
+// T`, `<T?>`): the last one of its list, written `?`.
+func nilTypeSymbol() *SymbolInfo {
+	return &SymbolInfo{Name: TNil.Name(), Index: int(BuiltinNil), Scope: ScopeBuiltin}
+}
+
+// cutNil is t without the type of nil, and whether nil is of t.
+func (t ParamType) cutNil() (ParamType, bool) {
+	if l := len(t); l > 1 && t[l-1].Scope == ScopeBuiltin && t[l-1].Index == int(BuiltinNil) {
+		return t[:l-1], true
+	}
+	return t, false
+}
+
+// named is the types of t after the name they are of, as written: `x int`,
+// `x? int|str`; `int`, `int|str?` when it has none.
+func (t ParamType) named(name string) string {
+	if name == "" {
+		return t.String()
+	}
+	t, null := t.cutNil()
+	if null {
+		name += "?"
+	}
+	if len(t) == 0 {
+		return name
+	}
+	return name + " " + t.String()
+}
+
 func (t ParamType) String() string {
+	if t, null := t.cutNil(); null {
+		return t.String() + "?"
+	}
 	l := len(t)
 	switch l {
 	case 0:
@@ -57,6 +90,9 @@ func typeParamName(s string) (string, bool) {
 // stringResolve is String with the type parameters read through resolve: what
 // they hold (`number` for `T number`, `int` for `f[int]`), as a message says.
 func (t ParamType) stringResolve(resolve func(*SymbolInfo) (Object, error)) string {
+	if t, null := t.cutNil(); null {
+		return t.stringResolve(resolve) + "?"
+	}
 	s := make([]string, len(t))
 	for i, symbol := range t {
 		s[i] = TypeName(symbol)
@@ -223,6 +259,9 @@ func (v ReturnVars) VMTypes(vm *VM) (t []ObjectTypes, err error) {
 // String renders a return type as "type" (anonymous) or "name type" (named),
 // where multiple types are joined by "|".
 func (v *ReturnVar) String() string {
+	if len(v.Assigners) == 0 && len(v.TypesSymbols) > 0 {
+		return v.TypesSymbols.named(v.Name)
+	}
 	var b strings.Builder
 	if v.Name != "" {
 		b.WriteString(v.Name)
@@ -235,8 +274,6 @@ func (v *ReturnVar) String() string {
 			names[i] = TypeAssignerName(a)
 		}
 		b.WriteString(strings.Join(names, "|"))
-	case len(v.TypesSymbols) > 0:
-		b.WriteString(v.TypesSymbols.String())
 	case len(v.Types) > 0:
 		b.WriteString(v.Types.String())
 	default:
@@ -266,6 +303,10 @@ func (p *Param) String() string {
 	var b strings.Builder
 	if p.Var {
 		b.WriteByte('*')
+	}
+	if len(p.TypesSymbols) > 0 && p.Name != "" {
+		b.WriteString(p.TypesSymbols.named(p.Name))
+		return b.String()
 	}
 	b.WriteString(p.Name)
 	b.WriteByte(' ')
@@ -410,13 +451,17 @@ func (p *NamedParam) String() string {
 		b.WriteString("**")
 	}
 	b.WriteString(p.Name)
-	if l := len(p.TypesSymbols); l > 0 {
+	types, null := p.TypesSymbols.cutNil()
+	if null {
+		b.WriteByte('?')
+	}
+	if l := len(types); l > 0 {
 		b.WriteByte(' ')
 		if l == 1 {
-			b.WriteString(p.TypesSymbols[0].Name)
+			b.WriteString(types[0].Name)
 		} else {
 			s := make([]string, l)
-			for i, info := range p.TypesSymbols {
+			for i, info := range types {
 				s[i] = info.Name
 			}
 			b.WriteString(strings.Join(s, "|"))

@@ -99,6 +99,9 @@ lo, hi := minMax([3, 9, 1, 4])
 = [[2, 5], 1, 9]
 ```
 
+What it returns may be declared, and is then checked: `func(xs) <lo int, hi int>`
+— see [return types](return_types.gad).
+
 ## Partial application
 
 `wrap(fn, args…; named…)` returns a new function that calls `fn` with those

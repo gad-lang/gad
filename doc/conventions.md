@@ -313,9 +313,12 @@ rule as parameters — a space around each `|` when it stays on one line:
 
 ```gad ignore
 func() <x int | bool, y str> {
-    return 1
+    return 1, "a"
 }
 ```
+
+A nullable one has its `?` after the name (`<x? int | bool>`), or after the type
+when it has none (`<int | bool?>`).
 
 ### Match arms
 

@@ -1784,7 +1784,13 @@ func (p *Parser) ParseParemExpr(lparenToken, rparenToken token.Token) node.ToMul
 		// BEFORE the expression parser reads its `[` as an index or its `<` as
 		// a comparison; every other type is found after the ident, below.
 		// `(type []int)` is the array type as a value, not a param named type
-		if p.Token.Token == token.Ident && p.Token.Literal != "type" && p.peekStructuralTypeAfterIdent() {
+		if p.peekNullableParam() {
+			// `x? T`: a param that takes nil too
+			ident := p.ParseIdent()
+			p.Next() // `?`
+			p.SkipSpace()
+			expr = &node.TypedIdentExpr{Ident: ident, Type: p.ParseTypes(), Nullable: true}
+		} else if p.Token.Token == token.Ident && p.Token.Literal != "type" && p.peekStructuralTypeAfterIdent() {
 			ident := p.ParseIdent()
 			p.SkipSpace()
 			expr = &node.TypedIdentExpr{Ident: ident, Type: p.ParseTypes()}
@@ -2906,7 +2912,8 @@ func sizedLevelTypeAhead(toks []PToken, nlBefore []bool) bool {
 // ParseFuncReturnTypes parses an optional function return-type list following
 // the parameter list, of the form "<T>" (single) or "<T1, T2, ...>" (multiple).
 // Each entry is a typed ident, so bare types ("<int>") and named returns
-// ("<x int>") are both supported. It returns nil when no return type is present.
+// ("<x int>") are both supported; a `?` after the type ("<T?>") says nil is
+// returned too. It returns nil when no return type is present.
 func (p *Parser) ParseFuncReturnTypes() (types []*node.TypedIdentExpr) {
 	if p.Token.Token != token.Less {
 		return nil
@@ -2920,7 +2927,13 @@ func (p *Parser) ParseFuncReturnTypes() (types []*node.TypedIdentExpr) {
 	p.SkipSpace()
 
 	for p.Token.Token != token.Greater && p.Token.Token != token.EOF {
-		ti := p.ParseTypedIdent()
+		var ti *node.TypedIdentExpr
+		if p.Token.Token != token.Ident && p.isTypeStart() {
+			// a structural type, unnamed: `<[]int>`
+			ti = &node.TypedIdentExpr{Ident: node.EIdent("", p.Token.Pos), Type: p.ParseTypes()}
+		} else {
+			ti = p.ParseTypedIdent()
+		}
 
 		// An unnamed generic or selector return type (`<iterable[K, V]>`,
 		// `<mod.T>`): ParseTypedIdent read its name as the ident and stopped
@@ -2947,6 +2960,9 @@ func (p *Parser) ParseFuncReturnTypes() (types []*node.TypedIdentExpr) {
 		// `| member` list into the type set, leaving the entry unnamed so the
 		// return may be any of the union's types.
 		if len(ti.Type) == 0 && p.Token.Token == token.Or {
+			if ti.Nullable {
+				p.Error(p.Token.Pos, "the `?` of a union goes after its last type: `T1|T2?`")
+			}
 			ti.Type = []*node.TypeExpr{node.EType(ti.Ident)}
 			for p.Token.Token == token.Or {
 				p.Next() // consume '|'
@@ -2955,6 +2971,17 @@ func (p *Parser) ParseFuncReturnTypes() (types []*node.TypedIdentExpr) {
 				p.SkipSpace()
 			}
 			ti.Ident = node.EIdent("", ti.Ident.Pos())
+		}
+		// the `?`, nil returned too: after the name when there is one (`<tb?
+		// Table>`, as a field's), after the whole type when there is none
+		// (`<T?>`, `<int|str?>`, `<mod.T?>`)
+		if p.Token.Token == token.Question {
+			if ti.Ident.Name != "" && len(ti.Type) > 0 {
+				p.Error(p.Token.Pos, "the `?` of a named return goes after its name: `"+ti.Ident.Name+"? …`")
+			}
+			ti.Nullable = true
+			p.Next()
+			p.SkipSpace()
 		}
 		types = append(types, ti)
 
@@ -2965,8 +2992,66 @@ func (p *Parser) ParseFuncReturnTypes() (types []*node.TypedIdentExpr) {
 		p.SkipSpace()
 	}
 
+	// all named or none: a lone item is a type here, a name in a param list
+	named := func(ti *node.TypedIdentExpr) bool { return ti.Ident.Name != "" && len(ti.Type) > 0 }
+	for _, ti := range types {
+		if named(ti) != named(types[0]) {
+			p.Error(ti.Pos(), "a return list names all its values or none")
+			break
+		}
+	}
+
 	p.expectGreater()
 	return
+}
+
+// peekNullableParam reports whether the current ident begins a nullable param
+// `x? T` rather than a ternary `x ? a : b`: no `:` of its own follows before
+// the item ends. No tokens are consumed.
+func (p *Parser) peekNullableParam() bool {
+	if p.Token.Token != token.Ident {
+		return false
+	}
+	var (
+		depth, n int
+		result   bool
+	)
+	p.PeekCb(func(t PToken) bool {
+		if n == 0 {
+			if n++; t.Token != token.Question {
+				return false
+			}
+			return true
+		}
+		if t.IsSpace() {
+			return true
+		}
+		n++
+		if n > 256 {
+			return false
+		}
+		switch t.Token {
+		case token.LParen, token.LBrack, token.LBrace:
+			depth++
+		case token.RParen, token.RBrack, token.RBrace:
+			if depth == 0 {
+				result = n > 2
+				return false
+			}
+			depth--
+		case token.Comma, token.Semicolon:
+			if depth == 0 {
+				result = n > 2
+				return false
+			}
+		case token.Colon, token.EOF:
+			if depth == 0 || t.Token == token.EOF {
+				return false
+			}
+		}
+		return true
+	})
+	return result
 }
 
 // peekFuncReturnTypeThen reports whether the current '<' token begins a function
@@ -3004,7 +3089,7 @@ func (p *Parser) peekFuncReturnTypeThen(follow ...token.Token) bool {
 				closed = true
 			}
 		case token.Ident, token.Or, token.Comma, token.Period,
-			token.LParen, token.RParen, token.LBrack, token.RBrack, token.Int:
+			token.LParen, token.RParen, token.LBrack, token.RBrack, token.Int, token.Question:
 			// tokens that may appear within a (typed) return list.
 		default:
 			// anything else means this is not a return-type list.
@@ -5344,7 +5429,17 @@ func (p *Parser) ParseKeyValuePairLit(endToken token.Token) *node.KeyValuePairLi
 	var (
 		valueExpr node.Expr
 		colon     bool
+		nullable  bool
 	)
+	if _, ok := keyExpr.(*node.IdentExpr); ok && p.Token.Token == token.Question {
+		// `x? T = v`: a named param that takes nil too
+		nullable = true
+		p.Next()
+		p.SkipSpace()
+		if !p.isTypeStart() {
+			p.ErrorExpected(p.Token.Pos, "type")
+		}
+	}
 
 	switch p.Token.Token {
 	case token.Comma, endToken:
@@ -5370,6 +5465,8 @@ func (p *Parser) ParseKeyValuePairLit(endToken token.Token) *node.KeyValuePairLi
 				keyExpr = &node.TypedIdentExpr{
 					Ident: ident,
 					Type:  p.ParseTypes(),
+
+					Nullable: nullable,
 				}
 			}
 			switch p.Token.Token {

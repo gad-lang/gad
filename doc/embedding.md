@@ -496,6 +496,22 @@ for _, e := range kva.Elements {
 }
 ```
 
+## Skipping checks of trusted code
+
+A run checks types as it goes. A host whose scripts are known to be correct may
+skip some of it on a hot path, by the flags of the run (`RunOpts.Flags`, a
+bitmask; none by default):
+
+| Flag | What is not checked |
+|---|---|
+| `RunFlagSkipReturnTypeCheck` | what a function returns, by the type its header declares (`func(…) <T>`) |
+| `RunFlagSkipReceiverTypeCheck` | the `this` of a method or a property of a class or a mixin |
+| `RunFlagSkipTypedArrayItemCheck` | the items written in a typed array |
+
+```go
+ret, err := vm.RunOpts(&gad.RunOpts{Flags: gad.RunFlagSkipReturnTypeCheck})
+```
+
 ## Safety
 
 When writing Go functions, methods or object types, mind the

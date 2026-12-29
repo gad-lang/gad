@@ -69,10 +69,21 @@ func writeTypedIdents(b *strings.Builder, arr Array) {
 			b.WriteString(", ")
 		}
 		if ti, _ := o.(*TypedIdent); ti != nil {
+			names := ti.typeNames()
+			_, null := ti.TypesSymbols.cutNil()
+			if null {
+				names = names[:len(names)-1]
+			}
 			b.WriteString(ti.Name)
-			if names := ti.typeNames(); len(names) > 0 {
+			if null && ti.Name != "" {
+				b.WriteByte('?')
+			}
+			if len(names) > 0 {
 				b.WriteString(" ")
 				b.WriteString(strings.Join(names, "|"))
+			}
+			if null && ti.Name == "" {
+				b.WriteByte('?')
 			}
 		} else {
 			b.WriteString(o.ToString())

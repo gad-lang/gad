@@ -194,6 +194,8 @@ func canOptimizeInsts(constants []Object, insts []byte) bool {
 		// `a .op b` builds an array: never folded (the highest opcode, it also
 		// sizes the array).
 		OpBroadcast: false,
+		// the check of a declared return type throws at run time, as OpAssign.
+		OpCheckReturn: false,
 	}
 
 	allowedBuiltins := [...]bool{

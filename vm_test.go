@@ -2181,13 +2181,13 @@ func TestVMComputedValue(t *testing.T) {
 }
 
 func TestVMFuncReturnType(t *testing.T) {
-	// Functions carrying return-type annotations execute exactly like their
-	// unannotated counterparts.
+	// Functions returning what their headers declare execute exactly like their
+	// unannotated counterparts (what is refused: return_type_test.go).
 	testExpectRun(t, `f := func(a) <int> { return a * 2 }; return f(21)`, nil, Int(42))
 	testExpectRun(t, `f := func(a, b) <int, str> { return [a, b] }; return f(1, "x")`,
 		nil, Array{Int(1), Str("x")})
 	testExpectRun(t, `f := func(a) <x int> => a + 1; return f(41)`, nil, Int(42))
-	testExpectRun(t, `f := func(a, b) <int, str> => a + b; return f(40, 2)`, nil, Int(42))
+	testExpectRun(t, `f := func(a, b) <x int, y str> => [a, b]; return f(40, "2")`, nil, Array{Int(40), Str("2")})
 
 	// method dispatch is unaffected by per-method return types.
 	testExpectRun(t, `

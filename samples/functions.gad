@@ -49,6 +49,9 @@ as an assignment's right-hand side), ready to be destructured by the caller.
 
 @snippet return_many
 
+What it returns may be declared, and is then checked: `func(xs) <lo int, hi int>`
+— see [return types](return_types.gad).
+
 ## Partial application
 
 `wrap(fn, args…; named…)` returns a new function that calls `fn` with those

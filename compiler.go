@@ -80,11 +80,14 @@ type (
 		sourceMap    map[int]int
 		embeddedMap  *EmbeddedMap
 		// embeddedStore embeddeds represents map of name and constant index
-		embeddedStore  map[string]int
-		moduleMap      *ModuleMap
-		moduleStore    *moduleStore
-		module         *ModuleSpec
-		variadic       bool
+		embeddedStore map[string]int
+		moduleMap     *ModuleMap
+		moduleStore   *moduleStore
+		module        *ModuleSpec
+		variadic      bool
+		// checkReturn: the function being compiled declares one return type,
+		// checked by each of its returns (OpCheckReturn)
+		checkReturn    bool
 		varNamedParams bool
 		loops          []*loopStmts
 		loopIndex      int
@@ -620,7 +623,14 @@ func (c *Compiler) Bytecode() *Bytecode {
 	}
 
 	if lastOp != OpReturn || len(jumpPos) > 0 {
-		c.emit(nil, OpReturn, 0)
+		if c.checkReturn {
+			// the end of the body reached: nil, of the declared type too
+			c.emit(nil, OpNil)
+			c.emit(nil, OpCheckReturn)
+			c.emit(nil, OpReturn, 1)
+		} else {
+			c.emit(nil, OpReturn, 0)
+		}
 	}
 
 	cf := &CompiledFunction{
@@ -1612,7 +1622,7 @@ func MakeInstruction(buf []byte, op Opcode, args ...int) ([]byte, error) {
 		OpStdIn, OpStdOut, OpStdErr, OpIsNil, OpNotIsNil, OpDotName, OpDotFile, OpIsMain, OpNotIsMain, OpModule, OpGlobals,
 		OpNamedParamsVar, OpNamedParamValue, OpComputedValue, OpExtendModule, OpExtendModuleConst, OpSetReturnModule, OpToRawStr,
 		OpAssign, OpAssignTransform, OpAssignTransformStrict, OpEnv, OpEnvGet, OpDelete,
-		OpPopSource, OpFiles, OpVarPtr, OpAddrOfIndex:
+		OpPopSource, OpFiles, OpVarPtr, OpAddrOfIndex, OpCheckReturn:
 		return buf, nil
 	default:
 		return buf, &Error{

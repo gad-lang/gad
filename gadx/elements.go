@@ -28,6 +28,10 @@ type Elements struct {
 // returns; nested tags take it as THEIR parent and append into it.
 var ElementsType = gad.NewBuiltinObjType("Elements").WithNew(elementsCtor)
 
+// IsReturnFragment implements gad.ReturnFragment: a directive returns the
+// markup it builds, whatever type its header declares.
+func (e *Elements) IsReturnFragment() {}
+
 func init() { ElementsType.SetModule(ModuleSpec) }
 
 // elementsCtor implements gadx.Elements(*children).

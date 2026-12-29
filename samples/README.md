@@ -31,6 +31,7 @@ layout settings are stored in [`.gad/gad.yaml`](.gad/gad.yaml).
 | `hello.gad`                | printing, variables, interpolated strings `#"…{x}…"`  |
 | `values_and_types.gad`     | primitive types and `typeof(v)`                   |
 | `functions.gad`            | functions, arrow closures, closures, variadics    |
+| `return_types.gad`         | return types checked: `<T>`, `<T?>`, several      |
 | `collections.gad`          | arrays, dicts, spread literals, iteration         |
 | `comprehensions.gad`       | array and dict comprehensions                     |
 | `functional.gad`           | `map`/`filter`/`reduce`/`each`, `keys`/`values`/`items`/`enumerate`, `zip`, sorting |

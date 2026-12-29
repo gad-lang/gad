@@ -597,7 +597,8 @@ type TypedIdentExpr struct {
 	Ident *IdentExpr
 	Type  []*TypeExpr
 	// Nullable marks the identifier as accepting nil in addition to its declared
-	// types, written with a `?` after the name (`x? int`, `x? int|str`).
+	// types, written with a `?` after the name (`x? int`, `x? int|str`), or after
+	// the type of an unnamed return (`<int|str?>`).
 	Nullable bool
 }
 
@@ -642,8 +643,12 @@ func (e *TypedIdentExpr) String() string {
 		types := strings.Join(s, "|")
 		// An unnamed entry (an unnamed union return type, `<int|str>`) has no
 		// leading name — render just the type union.
-		if name != "" {
+		if e.Ident.String() != "" {
 			return name + " " + types
+		}
+		// … and a `?` after it when nil is returned too (`<int|str?>`)
+		if e.Nullable {
+			types += "?"
 		}
 		return types
 	}
@@ -722,6 +727,10 @@ func (e *TypedIdentExpr) writeInlineUnion(ctx *CodeWriteContext) {
 			continue
 		}
 		ctx.WriteString(t.String())
+	}
+	// an unnamed nullable return type: `<int | str?>`
+	if e.Nullable && e.Ident.String() == "" {
+		ctx.WriteString("?")
 	}
 }
 

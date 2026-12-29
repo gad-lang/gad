@@ -104,6 +104,8 @@ func TestEncDecBytecodeReturnTypes(t *testing.T) {
 			[]retSpec{{"", "int"}, {"", "str"}}},
 		{`return func(a int) <x int|bool> => a`, " <x int|bool>",
 			[]retSpec{{"x", "int|bool"}}},
+		{`return func(a) <int?> { return a }`, " <int?>", []retSpec{{"", "int?"}}},
+		{`return func(a) <x? int|str, y float> => a`, " <x? int|str, y float>", []retSpec{{"x", "int|str?"}, {"y", "float"}}},
 		{`return func(a) { return a }`, "", nil},
 	}
 

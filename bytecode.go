@@ -152,11 +152,12 @@ func (o *CompiledFunction) inferTypes(vm *VM, args Args) (*CompiledFunction, err
 		if j >= n || p.Var {
 			break
 		}
-		if len(p.TypesSymbols) != 1 || (j == 0 && p.Name == "this") {
+		syms, null := p.TypesSymbols.cutNil()
+		if len(syms) != 1 || (j == 0 && p.Name == "this") || (null && args.GetOnly(j) == Nil) {
 			continue
 		}
 		var (
-			sym = p.TypesSymbols[0]
+			sym = syms[0]
 			arg = args.GetOnly(j)
 			i   = o.typeParamIndex(sym)
 			t   Object
@@ -544,6 +545,7 @@ func (o *CompiledFunction) identical(other *CompiledFunction) bool {
 		o.NumLocals != other.NumLocals ||
 		o.Params.String() != other.Params.String() ||
 		o.NamedParams.String() != other.NamedParams.String() ||
+		o.ReturnVars.String() != other.ReturnVars.String() ||
 		len(o.Instructions) != len(other.Instructions) ||
 		len(o.Free) != len(other.Free) ||
 		string(o.Instructions) != string(other.Instructions) {
@@ -663,6 +665,109 @@ func (o *CompiledFunction) ValidateParamTypes(vm *VM, args Args) (err error) {
 		}
 	}
 	return
+}
+
+// ReturnFragment is a value a template front-end returns from every function
+// it makes — the markup built, whatever type the directive declares
+// (gadx `@func total(items array) <int>`): its declared return type, which
+// says what is written in it, is not checked against it.
+type ReturnFragment interface {
+	Object
+	IsReturnFragment()
+}
+
+// ValidateReturn checks v, what o returns, against what o declares: the `::`
+// cast built in its header, by the rules of the types of the params. One type
+// (`<T>`, `<T?>`) is of v; several (`<tb? Table, p Point>`), of each item of v,
+// an array of as many (`return a, b`). Nothing is checked when o declares none.
+func (o *CompiledFunction) ValidateReturn(vm *VM, v Object) error {
+	if !returnTypeChecked(o.ReturnVars) {
+		return nil
+	}
+	if len(o.ReturnVars) == 1 {
+		return o.validateReturnVar(vm, 0, v)
+	}
+	if _, ok := v.(ReturnFragment); ok {
+		return nil
+	}
+	arr, ok := v.(Array)
+	if !ok {
+		return ErrIncompatibleAssign.NewErrorf("return of %s: %d values expected (%s), found %s",
+			o.returnName(), len(o.ReturnVars), o.ReturnVars.String(), ReprQuote(vm.ResolveType(v.Type()).Name()))
+	}
+	if len(arr) != len(o.ReturnVars) {
+		return ErrIncompatibleAssign.NewErrorf("return of %s: %d values expected (%s), found %d",
+			o.returnName(), len(o.ReturnVars), o.ReturnVars.String(), len(arr))
+	}
+	for i, item := range arr {
+		if err := o.validateReturnVar(vm, i, item); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (o *CompiledFunction) returnName() string {
+	if o.FuncName == "" || o.FuncName[0] == '#' { // anonymous: `#1`
+		return "a function"
+	}
+	return o.FuncName
+}
+
+// validateReturnVar checks v against the i-th return type of o.
+func (o *CompiledFunction) validateReturnVar(vm *VM, i int, v Object) error {
+	var (
+		rv      = o.ReturnVars[i]
+		resolve = func(s *SymbolInfo) (Object, error) { return o.paramTypeSymbolValue(vm, s) }
+	)
+	if v == nil {
+		v = Nil
+	}
+	if ok, err := rv.TypesSymbols.AcceptResolve(vm, v, resolve); err != nil || ok {
+		return err
+	}
+	if _, ok := v.(ReturnFragment); ok {
+		return nil
+	}
+	why := ""
+	if t, _ := rv.TypesSymbols.cutNil(); len(t) == 1 {
+		if to, err := resolve(t[0]); err != nil {
+			return err
+		} else if m, ok := to.(mismatchSayer); ok {
+			if why = m.assignMismatch(vm, v); why != "" {
+				why = ": " + why
+			}
+		}
+	}
+	at := ""
+	if len(o.ReturnVars) > 1 {
+		at = ordinal(i + 1)
+	}
+	if rv.Name != "" && rv.Name != "_" {
+		at = strings.TrimSpace(at + " (" + rv.Name + ")")
+	}
+	if at != "" {
+		at += ": "
+	}
+	return ErrIncompatibleAssign.NewErrorf("return of %s: %s%s is not assignable to %s%s",
+		o.returnName(), at, ReprQuote(vm.ResolveType(v.Type()).Name()),
+		ReprQuote(rv.TypesSymbols.stringResolve(resolve)), why)
+}
+
+// ordinal is n as a place: 1st, 2nd, 3rd, 4th, 11th.
+func ordinal(n int) string {
+	suffix := "th"
+	if n%100 < 11 || n%100 > 13 {
+		switch n % 10 {
+		case 1:
+			suffix = "st"
+		case 2:
+			suffix = "nd"
+		case 3:
+			suffix = "rd"
+		}
+	}
+	return strconv.Itoa(n) + suffix
 }
 
 func (o *CompiledFunction) CanValidateParamTypes() bool {

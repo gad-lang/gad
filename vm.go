@@ -680,6 +680,17 @@ func (vm *VM) clearCurrentFrame() {
 	vm.curFrame.boundary = false
 }
 
+// checkReturn checks what the current function is about to return — the
+// variable `return = x` bound, else the top of the stack — against the type
+// it declares.
+func (vm *VM) checkReturn() error {
+	fn := vm.curFrame.fn
+	if res := fn.Return; res != nil {
+		return fn.ValidateReturn(vm, *res.Value)
+	}
+	return fn.ValidateReturn(vm, vm.stack[vm.sp-1])
+}
+
 func (vm *VM) finalizeFrame(result *Object) {
 	for _, f := range vm.curFrame.defers {
 		f(result)
@@ -1517,6 +1528,11 @@ func (vm *VM) xOpCallCompiled(cfunc *CompiledFunction, numArgs int, flags OpCall
 	// test if it's tail-call
 	if cfunc == vm.curFrame.fn { // recursion
 		nextOp := Opcode(vm.curInsts[vm.ip+2+1])
+		if nextOp == OpCheckReturn {
+			// the callee is this very function: it checks what it returns
+			// against the same type
+			nextOp = Opcode(vm.curInsts[vm.ip+2+2])
+		}
 		if nextOp == OpReturn ||
 			(nextOp == OpPop && OpReturn == Opcode(vm.curInsts[vm.ip+2+2])) {
 			curBp := vm.curFrame.basePointer

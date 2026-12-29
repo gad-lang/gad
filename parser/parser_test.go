@@ -391,6 +391,12 @@ func TestFormatReturnUnion(t *testing.T) {
 		IndentedCode("func() <x int | bool> {\n\treturn 1\n}")
 	test.New(t, "func() <x int|bool, y str> { return 1 }").
 		IndentedCode("func() <x int | bool, y str> {\n\treturn 1\n}")
+	test.New(t, "func(a? int, b str; c? int|str=1) <int?> { return 1 }").
+		IndentedCode("func(a? int, b str; c? int | str=1) <int?> {\n\treturn 1\n}")
+	test.New(t, "func() <int|str?, []int> { return 1 }").
+		IndentedCode("func() <int | str?, []int> {\n\treturn 1\n}")
+	test.New(t, "func() <x? int|str, y []int> { return 1 }").
+		IndentedCode("func() <x? int | str, y []int> {\n\treturn 1\n}")
 
 	// Unnamed union return types (no leading name): `<int|str>`.
 	test.New(t, "func() <int|str> { return 1 }").
