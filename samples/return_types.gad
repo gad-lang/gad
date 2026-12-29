@@ -75,8 +75,13 @@ is returned.
 ## A table read by pages
 
 A function returning an interface whose field is a function: the caller gets a
-`Table` checked, and asks it for the rows it needs. A function field is typed
-`callable`.
+`Table` checked, and asks it for the rows it needs.
+
+The type of a function is its [header](method_interfaces.gad), `<(…) <…>>`: in a
+field (`rows`) and in a parameter (`states`, a function returning a `Table`). It
+checks that the value is a function, how many parameters it takes and their types
+(one written without types takes any); `callable` checks the first alone.
+What the header returns is documentation: the function's own `<T>` checks it.
 
 @snippet pages
 
@@ -173,7 +178,12 @@ example forms {
 }
 
 example pages {
-    interface Table { columns array, header? array, total int, rows callable }
+    interface Table {
+        columns array
+        header? array
+        total int
+        rows <(offset int, limit int) <array>>
+    }
 
     data := [["SP", 46], ["MG", 21], ["RJ", 17]]
     states := () <Table> => ({
@@ -182,11 +192,26 @@ example pages {
         rows: (offset, limit) => data[offset:offset+limit],
     })
 
-    table := states()
-    table.rows(0, 2)
+    // the page n of a table: takes the function, not the table
+    page := func(source <() <Table>>, n int, size int) <array> {
+        table := source()
+        offset := n * size
+        left := table.total - offset
+        return table.rows(offset, left < size ? left : size)
+    }
+    page(states, 0, 2)
     = [["SP", 46], ["MG", 21]]
-    table.rows(2, table.total - 2)
+    page(states, 1, 2)
     = [["RJ", 17]]
+
+    // refused: no function, and one of other parameters
+    refused := 0
+    for rows in [data, () => data] {
+        try { t := {columns: [], total: 3, rows: rows} :: Table } catch { refused++ }
+    }
+    try { page((id int) => id, 0, 2) } catch { refused++ }
+    refused
+    = 3
 }
 
 return "ok"
