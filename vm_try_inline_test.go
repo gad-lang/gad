@@ -45,3 +45,31 @@ func TestTryAcrossInlineCall(t *testing.T) {
 		k := func(f) { try { return f() } catch { return "caught" } }
 		return k((= k((= 1/0))))`, nil, Str("caught"))
 }
+
+// TestTryAfterInlineCallError pins the frame a sub-run left by an error: it is
+// reused by the next call, which must not be taken for a sub-run — its error,
+// thrown after a named func's was caught, reached no `catch`.
+func TestTryAfterInlineCallError(t *testing.T) {
+	testExpectRun(t, `
+		func named(v) { throw "named" }
+		closure := func() { throw "closure" }
+		n := 0
+		try { named(1) } catch { n++ }
+		try { closure() } catch { n++ }
+		try { named(1) } catch { n++ }
+		try { closure() } catch { n++ }
+		return n`, nil, Int(4))
+
+	// a method, then a closure, in a loop and within another function
+	testExpectRun(t, `
+		class Box { methods { fail() { throw "method" } } }
+		closure := () => { throw "closure" }
+		count := func() {
+			n := 0
+			for f in [() => Box().fail(), closure, () => Box().fail(), closure] {
+				try { f() } catch { n++ } finally { n += 10 }
+			}
+			return n
+		}
+		return count()`, nil, Int(44))
+}

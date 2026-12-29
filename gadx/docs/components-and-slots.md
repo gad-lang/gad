@@ -438,6 +438,8 @@ What a directive builds is markup, never checked against the type it declares; a
 value it returns by `~ return` is. A refused value, like a signature that does
 not parse, is told at its line and column in the `.gadx`.
 
+The testable examples: [samples/gadx/signature_test](../../samples/gadx/signature_test.gadx).
+
 ### Type unions
 
 Every typed position accepts a **type union** written with `|` — in a parameter

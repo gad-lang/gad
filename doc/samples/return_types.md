@@ -121,6 +121,56 @@ kind := func kind {
 = [["Hello", nil], [nil, "Ana"], "int or nil", "int or nil", "str"]
 ```
 
+## Every form of a function
+
+The type is written the same way in a closure, a named function, one expression
+or a block, and the methods of a class; `[T …]` before the parameters may be what
+is returned.
+
+```gad
+closure := (v) <int> => v
+block := func(v) <int> { return v }
+func named(v) <int> => v
+first := func[T int|str](xs array) <T?> { for v in xs { return v } }
+class Box {
+    value
+    methods { int() <int> => this.value }
+}
+
+refused := 0
+for f in [closure, block, named, (v) => Box(; value=v).int()] {
+    try { f("x") } catch { refused += 1 }
+}
+[closure(1), block(2), named(3), Box(; value=4).int(), refused]
+= [1, 2, 3, 4, 4]
+
+[first(["a"]), first([]), first.@ret]
+= ["a", nil, "<T?>"]
+```
+
+## A table read by pages
+
+A function returning an interface whose field is a function: the caller gets a
+`Table` checked, and asks it for the rows it needs. A function field is typed
+`callable`.
+
+```gad
+interface Table { columns array, header? array, total int, rows callable }
+
+data := [["SP", 46], ["MG", 21], ["RJ", 17]]
+states := () <Table> => ({
+    columns: ["state", "population"],
+    total: len(data),
+    rows: (offset, limit) => data[offset:offset+limit],
+})
+
+table := states()
+table.rows(0, 2)
+= [["SP", 46], ["MG", 21]]
+table.rows(2, table.total - 2)
+= [["RJ", 17]]
+```
+
 See also [functions](functions.gad), [type unions](type_unions.gad),
 [type parameters](type_parameters.gad) and [interfaces](interfaces.gad).
 
@@ -192,6 +242,44 @@ example params {
     }
     [greet(nil), greet("Ana"; greeting=nil), kind(nil), kind(1), kind("a")]
     = [["Hello", nil], [nil, "Ana"], "int or nil", "int or nil", "str"]
+}
+
+example forms {
+    closure := (v) <int> => v
+    block := func(v) <int> { return v }
+    func named(v) <int> => v
+    first := func[T int|str](xs array) <T?> { for v in xs { return v } }
+    class Box {
+        value
+        methods { int() <int> => this.value }
+    }
+
+    refused := 0
+    for f in [closure, block, named, (v) => Box(; value=v).int()] {
+        try { f("x") } catch { refused += 1 }
+    }
+    [closure(1), block(2), named(3), Box(; value=4).int(), refused]
+    = [1, 2, 3, 4, 4]
+
+    [first(["a"]), first([]), first.@ret]
+    = ["a", nil, "<T?>"]
+}
+
+example pages {
+    interface Table { columns array, header? array, total int, rows callable }
+
+    data := [["SP", 46], ["MG", 21], ["RJ", 17]]
+    states := () <Table> => ({
+        columns: ["state", "population"],
+        total: len(data),
+        rows: (offset, limit) => data[offset:offset+limit],
+    })
+
+    table := states()
+    table.rows(0, 2)
+    = [["SP", 46], ["MG", 21]]
+    table.rows(2, table.total - 2)
+    = [["RJ", 17]]
 }
 
 return "ok"

@@ -1570,6 +1570,8 @@ func (vm *VM) xOpCallCompiled(cfunc *CompiledFunction, numArgs int, flags OpCall
 	frame.args = storeArgs(&frame.argsBuf, args)
 	frame.freeVars = cfunc.Free
 	frame.errHandlers = nil
+	// a sub-run left by an error leaves its mark on the frame, which is reused
+	frame.boundary = false
 	frame.basePointer = basePointer
 	vm.curFrame.ip = vm.ip
 	vm.curInsts = cfunc.Instructions

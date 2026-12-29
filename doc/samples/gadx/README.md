@@ -25,6 +25,7 @@
 - [raw_text](raw_text.md)
 - [repeat](repeat.md)
 - [shorthand](shorthand.md)
+- [signature_test](signature_test.md)
 - [slot_dynamic_name](slot_dynamic_name.md)
 - [slot_params](slot_params.md)
 - [slots](slots.md)
