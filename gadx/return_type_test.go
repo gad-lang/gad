@@ -123,9 +123,14 @@ func TestReturnTypeErrorPosition(t *testing.T) {
 		line, col := firstTraceLineCol(re)
 		require.Equal(t, [2]int{c.line, c.col}, [2]int{line, col}, "%s\n%+v", c.src, re)
 	}
-	// a param refused: at the directive's call
-	re := runForError(t, "@comp c(v? int)\n    p {= v}\n@main\n    p a\n    +c(\"x\")\n")
-	require.ErrorContains(t, re, "expected int?, found str")
+	// a function of another type: where the type is asked, by its name
+	re := runForError(t, "~~\nRows := <(offset int, limit int) <array>>\nrows := (a) => []\n~~\n@main\n    p ação\n    ~ fn := rows :: Rows\n    p {= fn(1, 2)}\n")
+	require.ErrorContains(t, re, "is not assignable to ‹Rows›: it takes 1 parameter, not 2")
 	line, _ := firstTraceLineCol(re)
+	require.Equal(t, 7, line)
+	// a param refused: at the directive's call
+	re = runForError(t, "@comp c(v? int)\n    p {= v}\n@main\n    p a\n    +c(\"x\")\n")
+	require.ErrorContains(t, re, "expected int?, found str")
+	line, _ = firstTraceLineCol(re)
 	require.Equal(t, 5, line)
 }

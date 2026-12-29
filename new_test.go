@@ -194,10 +194,11 @@ func TestVMFuncHeaderExpr(t *testing.T) {
 	// param type captured
 	testExpectRun(t, `h := <(v int)>
 	return h.params[0].types[0] == int`, nil, True)
-	// an anonymous header gets an incremented `fh#N` name at compile time
+	// a header with no name of its own has its variable's
 	testExpectRun(t, `h := <(v int) <r bool>>
 	return [h.name, len(h.return), h.return[0].name]`,
-		nil, Array{Str("fh#1"), Int(1), Str("r")})
+		nil, Array{Str("h"), Int(1), Str("r")})
+	// with none, an incremented `fh#N` name at compile time
 	// str renders the module-qualified FullName (MODULE.Name + name)
 	testExpectRun(t, `return str(<(a int) <r str>>)`, nil, Str("<(main).fh#1(a int) <r str>>"))
 }
@@ -207,8 +208,8 @@ func TestVMMethodInterface(t *testing.T) {
 	testExpectRun(t, `return typeName(meti { () })`, nil, Str("MethodInterface"))
 	// `met <header>` is the single-method shortcut -> a MethodInterface
 	testExpectRun(t, `mi := met<(int) <str>>
-	return [typeName(mi), len(mi.headers), mi.headers[0].params[0].name, mi.headers[0].return[0].name]`,
-		nil, Array{Str("MethodInterface"), Int(1), Str("_"), Str("str")})
+	return [typeName(mi), len(mi.headers), mi.headers[0].params[0].name, mi.headers[0].return[0].types == [str]]`,
+		nil, Array{Str("MethodInterface"), Int(1), Str("_"), True})
 	testExpectRun(t, `mi := meti { (), (v int) <int> }
 	return [len(mi.headers), mi.headers[1].params[0].name]`, nil, Array{Int(2), Str("v")})
 	// a bare positional entry is a type: `(int)` is the unnamed typed param `(_ int)`

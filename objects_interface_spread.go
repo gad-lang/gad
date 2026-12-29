@@ -110,20 +110,20 @@ func spreadItems(o Object) KeyValueArray {
 }
 
 // spreadTypes reads a type, or a list of types.
-func (i *Interface) spreadTypes(what string, v Object) (ObjectTypes, error) {
+func (i *Interface) spreadTypes(what string, v Object) (TypeAssignerArray, error) {
 	switch t := v.(type) {
-	case ObjectType:
-		return ObjectTypes{t}, nil
 	case Array:
-		out := make(ObjectTypes, 0, len(t))
+		out := make(TypeAssignerArray, 0, len(t))
 		for _, e := range t {
-			ot, ok := e.(ObjectType)
+			ta, ok := e.(TypeAssigner)
 			if !ok {
 				return nil, i.spreadErr("%s: %s is not a type", what, e.Type().Name())
 			}
-			out = append(out, ot)
+			out = append(out, ta)
 		}
 		return out, nil
+	case TypeAssigner:
+		return TypeAssignerArray{t}, nil
 	}
 	return nil, i.spreadErr("%s: a type or a list of types, not %s", what, v.Type().Name())
 }
@@ -141,7 +141,7 @@ func (i *Interface) spreadField(name string, v Object) error {
 				if err != nil {
 					return err
 				}
-				f.Types = types
+				f.setTypes(types)
 			case "nullable":
 				f.Nullable = !kv.V.IsFalsy()
 			case "meta":
@@ -157,7 +157,7 @@ func (i *Interface) spreadField(name string, v Object) error {
 		if err != nil {
 			return err
 		}
-		f.Types = types
+		f.setTypes(types)
 	}
 	i.Fields = append(i.Fields, f)
 	return nil

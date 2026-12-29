@@ -154,10 +154,11 @@ A function returning an interface whose field is a function: the caller gets a
 `Table` checked, and asks it for the rows it needs.
 
 The type of a function is its [header](method_interfaces.gad), `<(…) <…>>`: in a
-field (`rows`) and in a parameter (`states`, a function returning a `Table`). It
-checks that the value is a function, how many parameters it takes and their types
-(one written without types takes any); `callable` checks the first alone.
-What the header returns is documentation: the function's own `<T>` checks it.
+field (`rows`), or named and used as any type (`TableFunc`, a function returning a
+`Table`). It checks that the value is a function, how many parameters it takes,
+their types and what it returns — of those declared: one written without types
+serves; `callable` checks the first alone. What a call returns is checked by the
+function's own `<T>`.
 
 ```gad
 interface Table {
@@ -167,6 +168,8 @@ interface Table {
     rows <(offset int, limit int) <array>>
 }
 
+TableFunc := <() <Table>>
+
 data := [["SP", 46], ["MG", 21], ["RJ", 17]]
 states := () <Table> => ({
     columns: ["state", "population"],
@@ -175,7 +178,7 @@ states := () <Table> => ({
 })
 
 // the page n of a table: takes the function, not the table
-page := func(source <() <Table>>, n int, size int) <array> {
+page := func(source TableFunc, n int, size int) <array> {
     table := source()
     offset := n * size
     left := table.total - offset
@@ -186,14 +189,19 @@ page(states, 0, 2)
 page(states, 1, 2)
 = [["RJ", 17]]
 
-// refused: no function, and one of other parameters
+(states :: TableFunc)().total
+= 3
+
+// refused: no function, one of other parameters, one of another return
 refused := 0
 for rows in [data, () => data] {
     try { t := {columns: [], total: 3, rows: rows} :: Table } catch { refused++ }
 }
-try { page((id int) => id, 0, 2) } catch { refused++ }
+for source in [(id int) => id, () <str> => "a table"] {
+    try { source :: TableFunc } catch { refused++ }
+}
 refused
-= 3
+= 4
 ```
 
 See also [functions](functions.gad), [type unions](type_unions.gad),
@@ -298,6 +306,8 @@ example pages {
         rows <(offset int, limit int) <array>>
     }
 
+    TableFunc := <() <Table>>
+
     data := [["SP", 46], ["MG", 21], ["RJ", 17]]
     states := () <Table> => ({
         columns: ["state", "population"],
@@ -306,7 +316,7 @@ example pages {
     })
 
     // the page n of a table: takes the function, not the table
-    page := func(source <() <Table>>, n int, size int) <array> {
+    page := func(source TableFunc, n int, size int) <array> {
         table := source()
         offset := n * size
         left := table.total - offset
@@ -317,14 +327,19 @@ example pages {
     page(states, 1, 2)
     = [["RJ", 17]]
 
-    // refused: no function, and one of other parameters
+    (states :: TableFunc)().total
+    = 3
+
+    // refused: no function, one of other parameters, one of another return
     refused := 0
     for rows in [data, () => data] {
         try { t := {columns: [], total: 3, rows: rows} :: Table } catch { refused++ }
     }
-    try { page((id int) => id, 0, 2) } catch { refused++ }
+    for source in [(id int) => id, () <str> => "a table"] {
+        try { source :: TableFunc } catch { refused++ }
+    }
     refused
-    = 3
+    = 4
 }
 
 return "ok"

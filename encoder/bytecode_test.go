@@ -394,6 +394,37 @@ func TestStructuralTypesBytecodeRoundtrip(t *testing.T) {
 	require.Equal(t, wantRet, gotRet)
 }
 
+// A function header, as a type written in place or by its name, a method
+// interface and an interface of them: the types they name — a local one too —
+// after the round trip.
+func TestFuncTypeBytecodeRoundtrip(t *testing.T) {
+	src := `
+		interface Table { columns array, rows <(offset int, limit int) <array>> }
+		TableFunc := <() <Table>>
+		meti Named { () <Table> }
+		sat := func(f) { try { f(); return true } catch { return false } }
+		page := func(source <() <Table>>) => source().rows(1, 2)
+		table := () <Table> => ({columns: [], rows: (a, b) => [a, b]})
+		wrong := () <str> => ""
+		return [page(table :: TableFunc), sat(() => page(wrong)), sat(() => wrong :: TableFunc),
+			sat(() => wrong :: Named), sat(() => table :: Named)]`
+
+	bc, err := Compile([]byte(src), gad.CompilerOptions{})
+	require.NoError(t, err)
+	wantRet, err := NewVM(bc).Run(nil)
+	require.NoError(t, err)
+	require.Equal(t, gad.Array{gad.Array{gad.Int(1), gad.Int(2)}, gad.False, gad.False, gad.False, gad.True}, wantRet)
+
+	var buf bytes.Buffer
+	ms, err := EncodeBytecodeTo(NewWriteContext(context.Background(), NewWriter(&buf)), bc)
+	require.NoError(t, err)
+	gotBc, err := DecodeBytecodeFrom(NewReadContext(NewReader(bytes.NewReader(buf.Bytes())), ReadContextWithModules(ms)))
+	require.NoError(t, err)
+	gotRet, err := NewVM(gotBc).Run(nil)
+	require.NoError(t, err)
+	require.Equal(t, wantRet, gotRet)
+}
+
 // A UUID constant (`uuid("…")`, compiled to one) is encoded and decoded with
 // the bytecode: its 16 bytes, the same UUID.
 func TestUUIDConstantBytecodeRoundtrip(t *testing.T) {

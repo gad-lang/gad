@@ -224,7 +224,7 @@ func (l *linker) object(o Object) error {
 		return nil
 	}
 	switch o.(type) {
-	case *CompiledFunction, *Interface, *ArrayType, *PtrType, *FuncHeaderObject, *TypedIdent, *InterfaceField:
+	case *CompiledFunction, *Interface, *ArrayType, *PtrType, *FuncHeaderObject, *MethodInterface, *TypedIdent, *InterfaceField:
 		if l.seen[o] {
 			return nil
 		}
@@ -251,6 +251,12 @@ func (l *linker) object(o Object) error {
 				if err := l.object(p); err != nil {
 					return err
 				}
+			}
+		}
+	case *MethodInterface:
+		for _, h := range t.Headers {
+			if err := l.object(h); err != nil {
+				return err
 			}
 		}
 	case *InterfaceField:

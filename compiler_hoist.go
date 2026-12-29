@@ -300,6 +300,9 @@ func (c *Compiler) hoistNeeds(n ast.Node, strict bool, self *hoistItem) error {
 		}
 	})
 	for _, it := range need {
+		if it.state == 1 && hoistLazyType(self, it) {
+			continue // `interface A { b? B }`, `interface B { a? A }`
+		}
 		if err := c.hoistAssign(it); err != nil {
 			return err
 		}
@@ -315,6 +318,39 @@ func (c *Compiler) hoistNeeds(n ast.Node, strict bool, self *hoistItem) error {
 		}
 	}
 	return nil
+}
+
+// hoistLazyType reports whether it, being assigned, is only named by a type of
+// the interface self: read when a value is checked, the slot of it (hoistSlots)
+// assigned by then. A parent, a spread, a default or a context function is
+// evaluated where self is declared.
+func hoistLazyType(self, it *hoistItem) bool {
+	if self == nil {
+		return false
+	}
+	iface, ok := self.decl.(*node.InterfaceExpr)
+	if !ok {
+		return false
+	}
+	lazy := true
+	value := func(n ast.Node) {
+		hoistRefs(n, func(id *node.IdentExpr) { lazy = lazy && id.Name != it.name.Name })
+	}
+	for _, p := range iface.Parents {
+		value(p)
+	}
+	for _, p := range iface.Spreads {
+		value(p)
+	}
+	for _, m := range iface.Members {
+		if m.Default != nil {
+			value(m.Default)
+		}
+	}
+	for _, m := range iface.ContextFuncs {
+		value(m.FnExpr)
+	}
+	return lazy
 }
 
 // hoistBodies assigns the consts the function bodies of it use, and theirs:
@@ -458,6 +494,14 @@ func hoistWalk(v reflect.Value, bodies bool, f func(*node.IdentExpr)) {
 			fv := v.Field(i)
 			if hoistNameFld[fld.Name] && isHoistIdent(fv) {
 				continue
+			}
+			if rets, ok := fv.Interface().([]*node.TypedIdentExpr); ok && fld.Name == "Return" {
+				// `<Table>`, with no name: the identifier is the type
+				for _, r := range rets {
+					if len(r.Type) == 0 {
+						f(r.Ident)
+					}
+				}
 			}
 			hoistWalk(fv, bodies, f)
 		}

@@ -19,10 +19,15 @@ Members are read with indexing:
 
 ```gad ignore
 h := <(a int, b str) <r bool>>
-h.name           // ""
+h.name           // "h"
 len(h.params)    // 2
 h.params[0].name // "a"
 ```
+
+It is a type too, that of the functions of that signature — as many
+parameters, each taking the type the header gives, and a return of the type it
+asks; what is not declared is not compared —: `fn :: h`, a field, a parameter,
+a return of it. In Go, `gad.NewFuncType(name, header)` makes one.
 
 ## Type Interface
 Interface is the value of an `interface { … }` declaration: a structural

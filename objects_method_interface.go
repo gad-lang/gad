@@ -52,6 +52,21 @@ func (m *MethodInterface) CanAssignVM(vm *VM, obj Object) (bool, error) {
 	return MethodInterfaceImplements(vm, obj, m)
 }
 
+// assignMismatch says why obj is refused (mismatchSayer): the first header it
+// has no method of.
+func (m *MethodInterface) assignMismatch(vm *VM, obj Object) string {
+	if !Callable(obj) {
+		return "it is not a function"
+	}
+	sigs := funcSigsOf(vm, obj)
+	for _, h := range m.Headers {
+		if why := headerMismatch(vm, h, sigs); why != "" {
+			return why
+		}
+	}
+	return ""
+}
+
 func (m *MethodInterface) Name() string { return m.MIName }
 
 func (m *MethodInterface) IsFalsy() bool { return len(m.Headers) == 0 }
@@ -168,8 +183,10 @@ func (h *FuncHeaderObject) headerString() string {
 }
 
 // BuiltinImplementsFunc reports whether fn provides every header of the given
-// method interfaces: implements(fn CALLABLE, mi MethodInterface, *otherMi) <bool>.
-// Matching is by parameter arity and assignable parameter types.
+// method interfaces, or function headers:
+// implements(fn CALLABLE, mi MethodInterface|FunctionHeader, *otherMi) <bool>.
+// Matching is by parameter arity, assignable parameter types and an assignable
+// return, of those that are declared.
 func BuiltinImplementsFunc(c Call) (_ Object, err error) {
 	// note: validate the interface args by type assertion (not via
 	// TypeAssertionFromTypes(TMethodInterface)) to avoid an init cycle
@@ -181,42 +198,40 @@ func BuiltinImplementsFunc(c Call) (_ Object, err error) {
 		return
 	}
 
-	miv, ok := mi.Value.(*MethodInterface)
+	miv, ok := methodInterfaceOf(mi.Value)
 	if !ok {
-		return nil, NewArgumentTypeError("2nd (mi)", "MethodInterface", mi.Value.Type().Name())
+		return nil, NewArgumentTypeError("2nd (mi)", "MethodInterface|FunctionHeader", mi.Value.Type().Name())
 	}
 	ifaces := []*MethodInterface{miv}
 	for i, o := range rest {
-		m, ok := o.(*MethodInterface)
+		m, ok := methodInterfaceOf(o)
 		if !ok {
 			return nil, NewArgumentTypeError(
-				strconv.Itoa(i+3)+"th (otherMi)", "MethodInterface", o.Type().Name())
+				strconv.Itoa(i+3)+"th (otherMi)", "MethodInterface|FunctionHeader", o.Type().Name())
 		}
 		ifaces = append(ifaces, m)
 	}
 
-	// collect the callable's per-method parameter-type sets
-	var sigs []ParamsTypes
-	if err = SplitCaller(c.VM, fn.Value,
-		func(_ CallerObject, types ParamsTypes) error {
-			sigs = append(sigs, types)
-			return nil
-		},
-		func(_ CallerObject) error {
-			sigs = append(sigs, nil) // no declared types: matches anything
-			return nil
-		}); err != nil {
-		return
-	}
-
+	sigs := funcSigsOf(c.VM, fn.Value)
 	for _, iface := range ifaces {
 		for _, h := range iface.Headers {
-			if !headerMatchesAny(h, sigs) {
+			if !headerMatchesAny(c.VM, h, sigs) {
 				return False, nil
 			}
 		}
 	}
 	return True, nil
+}
+
+// methodInterfaceOf is o as a method interface: a header is one of its own.
+func methodInterfaceOf(o Object) (*MethodInterface, bool) {
+	switch t := o.(type) {
+	case *MethodInterface:
+		return t, true
+	case *FuncHeaderObject:
+		return &MethodInterface{MIName: t.FuncName, Headers: []*FuncHeaderObject{t}}, true
+	}
+	return nil, false
 }
 
 // MethodInterfaceImplements reports whether value (a callable) structurally
@@ -226,61 +241,15 @@ func MethodInterfaceImplements(vm *VM, value Object, ifaces ...*MethodInterface)
 	if _, ok := value.(CallerObject); !ok {
 		return false, nil
 	}
-	var sigs []ParamsTypes
-	if err := SplitCaller(vm, value,
-		func(_ CallerObject, types ParamsTypes) error { sigs = append(sigs, types); return nil },
-		func(_ CallerObject) error { sigs = append(sigs, nil); return nil },
-	); err != nil {
-		return false, nil
-	}
+	sigs := funcSigsOf(vm, value)
 	for _, iface := range ifaces {
 		for _, h := range iface.Headers {
-			if !headerMatchesAny(h, sigs) {
+			if !headerMatchesAny(vm, h, sigs) {
 				return false, nil
 			}
 		}
 	}
 	return true, nil
-}
-
-func headerMatchesAny(h *FuncHeaderObject, sigs []ParamsTypes) bool {
-	for _, sig := range sigs {
-		if sig == nil || headerMatchesSig(h, sig) {
-			return true
-		}
-	}
-	return false
-}
-
-func headerMatchesSig(h *FuncHeaderObject, sig ParamsTypes) bool {
-	if len(h.Params) != len(sig) {
-		return false
-	}
-	for i, p := range h.Params {
-		ti, _ := p.(*TypedIdent)
-		if ti == nil || !paramMatches(ti.Types, sig[i].Items()) {
-			return false
-		}
-	}
-	return true
-}
-
-func paramMatches(headerTypes Array, methodTypes ObjectTypes) bool {
-	if len(headerTypes) == 0 || len(methodTypes) == 0 {
-		return true // either side accepts anything
-	}
-	for _, ht := range headerTypes {
-		htt, ok := ht.(ObjectType)
-		if !ok {
-			continue
-		}
-		for _, mt := range methodTypes {
-			if IsAssignableTo(htt, mt) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // NewMethodInterfaceFunc builds a MethodInterface from

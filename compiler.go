@@ -115,8 +115,11 @@ type (
 		ifaceSpread int
 		// hoist are the consts of the statement list being compiled, visible
 		// in the whole list (compiler_hoist.go); nil when it has none.
-		hoist                *hoistScope
-		funcHeaderIndex      uint
+		hoist           *hoistScope
+		funcHeaderIndex uint
+		// varName is the variable the function header compiled next is of
+		// (`Rows := <(…)>`): its name, as a type
+		varName              string
 		methodInterfaceIndex uint
 		interfaceIndex       uint
 		enumIndex            uint

@@ -2724,6 +2724,10 @@ type TypedIdent struct {
 	// thread-safe. Empty for TypedIdent values built at run time (the
 	// `typedIdent`/`FunctionHeader` builtins), which carry resolved Types.
 	TypesSymbols ParamType
+	// Bound holds, by the index of TypesSymbols, what a symbol is bound to
+	// where the header was written (ifaceTypesBinder): a variable's cell, a
+	// structural type bound; nil, read in the current frame.
+	Bound []Object
 	// Self marks the `@self` type placeholder in an interface context-function
 	// header: this param's type is the interface itself (see InterfaceContextFunc).
 	Self bool
@@ -2740,8 +2744,9 @@ func (t *TypedIdent) resolveTypes(vm *VM) (Array, error) {
 		return t.Types, nil
 	}
 	out := make(Array, len(t.TypesSymbols))
+	resolve := elemResolver(vm, t.TypesSymbols, t.Bound)
 	for i, s := range t.TypesSymbols {
-		v, err := vm.GetSymbolValue(s)
+		v, err := resolve(s)
 		if err != nil {
 			return nil, err
 		}

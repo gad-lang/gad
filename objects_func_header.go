@@ -79,7 +79,9 @@ func writeTypedIdents(b *strings.Builder, arr Array) {
 				b.WriteByte('?')
 			}
 			if len(names) > 0 {
-				b.WriteString(" ")
+				if ti.Name != "" {
+					b.WriteString(" ")
+				}
 				b.WriteString(strings.Join(names, "|"))
 			}
 			if null && ti.Name == "" {

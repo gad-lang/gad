@@ -850,6 +850,13 @@ func (c *Compiler) compileAssignStmt(
 		}
 	}
 
+	if op == token.Define && len(lhs) == 1 && len(rhs) == 1 {
+		id, isIdent := lhs[0].(*node.IdentExpr)
+		if _, isHeader := rhs[0].(*node.FuncHeaderExpr); isIdent && isHeader {
+			c.varName = id.Name
+		}
+	}
+
 	// Parallel multi-value assignment: `a, b = 1, 2` (and with a trailing
 	// `*rest`, `a, b, *rest = 1, 2, 3, 4`). Gather the several right-side
 	// expressions into a single array literal — spreads inside it still flatten —
@@ -2598,7 +2605,7 @@ func (c *Compiler) compileMethodInterfaceExpr(nd *node.MethodInterfaceExpr) erro
 	if err != nil {
 		return err
 	}
-	c.emit(nd, OpConstant, c.addConstant(mi))
+	c.emitTypeConstant(nd, c.addConstant(mi))
 	return nil
 }
 
@@ -2835,7 +2842,7 @@ func (c *Compiler) buildCtxFuncHeaderObject(nd *node.FuncHeaderExpr) (_ *FuncHea
 	if err != nil {
 		return nil, false, err
 	}
-	ret, err := build(false, nd.Return...)
+	ret, err := c.headerReturnOf(nd)
 	if err != nil {
 		return nil, false, err
 	}
@@ -2964,61 +2971,15 @@ func (c *Compiler) compileInterfaceExpr(nd *node.InterfaceExpr) (err error) {
 // free variables the field types of iface — and of the interfaces they
 // write — name; keys is nil when no field type names one, nor iface itself.
 func (c *Compiler) ifaceTypeCaptures(iface *Interface) (keys Array, cells []*SymbolInfo) {
-	self := false
-	seen := map[int64]bool{}
-	walked := map[*Interface]bool{}
-	var walk func(i *Interface)
-	field := func(f *InterfaceField) {
-		for _, s := range f.TypesSymbols {
-			switch s.Scope {
-			case ScopeLocal, ScopeFree, ScopeGlobal:
-				if s.Name == iface.IName {
-					self = true
-				} else if s.Scope != ScopeGlobal && !seen[TypeKey(s)] {
-					seen[TypeKey(s)] = true
-					cells = append(cells, s)
-				}
-			case ScopeConstant:
-				switch nested := c.constants[s.Index].(type) {
-				case *Interface:
-					walk(nested)
-				case *ArrayType, *PtrType:
-					// `items []Item`: the variables its element types name
-					_, elemCells := structuralCells(nested)
-					for _, es := range elemCells {
-						if es.Name == iface.IName {
-							continue
-						}
-						if !seen[TypeKey(es)] {
-							seen[TypeKey(es)] = true
-							cells = append(cells, es)
-						}
-					}
-				}
-			}
-		}
-	}
-	walk = func(i *Interface) {
-		if walked[i] {
-			return
-		}
-		walked[i] = true
-		for _, f := range i.Fields {
-			field(f)
-		}
-		if i.Elem != nil {
-			field(i.Elem)
-		}
-	}
-	walk(iface)
-	if !self && len(cells) == 0 {
+	w := newTypeCells(c.constants, iface.IName)
+	w.object(iface)
+	if !w.named && len(w.cells) == 0 {
 		return nil, nil
 	}
-	keys = make(Array, len(cells))
-	for i, s := range cells {
-		keys[i] = Int(TypeKey(s))
+	if keys = w.keys(); keys == nil {
+		keys = Array{}
 	}
-	return keys, cells
+	return keys, w.cells
 }
 
 func (c *Compiler) compileInterfaceStmt(nd *node.InterfaceStmt) error {
@@ -3051,11 +3012,16 @@ func (c *Compiler) compileInterfaceStmt(nd *node.InterfaceStmt) error {
 // time, so the constant is immutable and thread-safe. The header is tagged with
 // the current module (c.module) for its module-qualified FullName.
 func (c *Compiler) compileFuncHeaderExpr(nd *node.FuncHeaderExpr) error {
+	name := c.varName
+	c.varName = ""
 	h, err := c.buildFuncHeaderObject(nd)
 	if err != nil {
 		return err
 	}
-	c.emit(nd, OpConstant, c.addConstant(h))
+	if name != "" && nd.Name() == "" {
+		h.FuncName = name
+	}
+	c.emitTypeConstant(nd, c.addConstant(h))
 	return nil
 }
 
@@ -3078,25 +3044,31 @@ func (c *Compiler) compileStructuralTypeExpr(nd node.Expr) error {
 		c.emit(nd, OpGetBuiltin, sym.Index)
 		return nil
 	}
-	// element types naming a variable of this frame: TypeCells(<type>,
-	// keys, cell…) binds them where it is written (objects_type_cells.go)
-	keys, cells := structuralCells(c.constants[sym.Index])
-	if keys == nil {
-		c.emit(nd, OpConstant, sym.Index)
-		return nil
+	c.emitTypeConstant(nd, sym.Index)
+	return nil
+}
+
+// emitTypeConstant pushes the structural type constant idx. One whose types
+// name a variable of this frame is bound to it where it is written:
+// TypeCells(<type>, keys, cell…) (objects_type_cells.go).
+func (c *Compiler) emitTypeConstant(nd node.Expr, idx int) {
+	w := newTypeCells(c.constants, "")
+	w.object(c.constants[idx])
+	if len(w.cells) == 0 {
+		c.emit(nd, OpConstant, idx)
+		return
 	}
 	c.emit(nd, OpGetBuiltin, int(BuiltinTypeCells))
-	c.emit(nd, OpConstant, sym.Index)
-	c.emit(nd, OpConstant, c.addConstant(keys))
-	for _, s := range cells {
+	c.emit(nd, OpConstant, idx)
+	c.emit(nd, OpConstant, c.addConstant(w.keys()))
+	for _, s := range w.cells {
 		if s.Scope == ScopeLocal {
 			c.emit(nd, OpGetLocalPtr, s.Index)
 		} else {
 			c.emit(nd, OpGetFreePtr, s.Index)
 		}
 	}
-	c.emit(nd, OpCall, 2+len(cells), 0)
-	return nil
+	c.emit(nd, OpCall, 2+len(w.cells), 0)
 }
 
 // compileTypeUnionExpr compiles a `type <T1|T2|…>` value: each member type is
@@ -3195,7 +3167,7 @@ func (c *Compiler) buildFuncHeaderObject(nd *node.FuncHeaderExpr) (*FuncHeaderOb
 	if err != nil {
 		return nil, err
 	}
-	ret, err := build(nd.Return...)
+	ret, err := c.headerReturnOf(nd)
 	if err != nil {
 		return nil, err
 	}
@@ -5310,6 +5282,20 @@ func (c *Compiler) returnTypesOf(nd ast.Node, rets []*node.TypedIdentExpr) (type
 	return
 }
 
+// headerReturnOf is the return of a header, by the rules of a function's
+// (returnTypesOf): `<int>` is of the type int, with no name.
+func (c *Compiler) headerReturnOf(nd *node.FuncHeaderExpr) (Array, error) {
+	rets, err := c.returnTypesOf(nd, nd.Return)
+	if err != nil {
+		return nil, err
+	}
+	out := make(Array, len(rets))
+	for i, r := range rets {
+		out[i] = &TypedIdent{Name: r.Name, TypesSymbols: r.TypesSymbols}
+	}
+	return out, nil
+}
+
 // withTypeParams installs the type parameters of a signature so that its
 // parameter and return types resolve their names to the corresponding
 // constraints (see typeExprSymbols). It returns a restore function to be
@@ -5616,8 +5602,7 @@ func (c *Compiler) structuralTypeSymbol(e node.Expr) (*SymbolInfo, error) {
 		if err != nil {
 			return nil, err
 		}
-		ft := &FuncType{Header: h}
-		obj, name = ft, ft.Name()
+		obj, name = h, h.typeName()
 	// `[]int`, `[][]str`, `[]<int|str>` — an array nested to the written depth
 	// whose leaves are of the element types. The element types are resolved the
 	// way a parameter's are, as symbols, so an element may be anything a

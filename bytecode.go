@@ -914,42 +914,36 @@ func (o *CompiledFunction) paramTypeSymbolValue(vm *VM, symbol *SymbolInfo) (Obj
 		})
 	}
 	if symbol.Scope == ScopeConstant && len(o.Free) > 0 {
-		return o.bindFreeTypeCells(v), nil
+		return o.bindFreeTypeCells(vm, v), nil
 	}
 	return v, nil
 }
 
-// bindFreeTypeCells is the structural type v (`[]T`, `[n]int`, `*T`) with
+// bindFreeTypeCells is the structural type v (`[]T`, `[n]int`, `*T`, a header) with
 // the free variables of this function it names bound to their cells, as
 // TypeCells binds them: the check runs before the frame of o exists. v
 // itself when it names none.
-func (o *CompiledFunction) bindFreeTypeCells(v Object) Object {
-	bind := func(syms ParamType) []Object {
-		var bound []Object
-		for i, s := range syms {
-			if s.Scope == ScopeFree && s.Index < len(o.Free) {
-				if bound == nil {
-					bound = make([]Object, len(syms))
-				}
-				bound[i] = o.Free[s.Index]
-			}
-		}
-		return bound
+func (o *CompiledFunction) bindFreeTypeCells(vm *VM, v Object) Object {
+	w := typeCells{constants: vm.constants}
+	switch v.(type) {
+	case *ArrayType, *PtrType, *FuncHeaderObject, *MethodInterface:
+		w.object(v)
 	}
-	switch t := v.(type) {
-	case *ArrayType:
-		eb, sb := bind(t.Elem), bind(t.SizeSyms)
-		if eb == nil && sb == nil {
-			return v
+	if len(w.cells) == 0 {
+		return v
+	}
+	b := &ifaceTypesBinder{vm: vm, done: map[*Interface]*Interface{}}
+	for _, s := range w.cells {
+		if s.Scope == ScopeFree && s.Index < len(o.Free) {
+			if b.cells == nil {
+				b.cells = make(map[int64]Object, len(w.cells))
+			}
+			b.cells[TypeKey(s)] = o.Free[s.Index]
 		}
-		cp := *t
-		cp.Bound, cp.SizeBound = eb, sb
-		return &cp
-	case *PtrType:
-		if eb := bind(t.Elem); eb != nil {
-			cp := *t
-			cp.Bound = eb
-			return &cp
+	}
+	if b.cells != nil {
+		if bound := b.constant(v); bound != nil {
+			return bound
 		}
 	}
 	return v

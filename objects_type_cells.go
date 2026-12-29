@@ -38,36 +38,11 @@ func TypeCellsFunc(c Call) (Object, error) {
 		}
 		cells[int64(key)] = c.Args.Get(i + 2)
 	}
-	switch t := c.Args.Get(0).(type) {
-	case *ArrayType:
-		cp := *t
-		cp.Bound = bindCells(t.Elem, cells)
-		cp.SizeBound = bindCells(t.SizeSyms, cells)
-		return &cp, nil
-	case *PtrType:
-		cp := *t
-		cp.Bound = bindCells(t.Elem, cells)
-		return &cp, nil
+	b := &ifaceTypesBinder{vm: c.VM, cells: cells, done: map[*Interface]*Interface{}}
+	if t := b.constant(c.Args.Get(0)); t != nil {
+		return t, nil
 	}
 	return c.Args.Get(0), nil
-}
-
-// bindCells are the cells of the symbols of elem, by their index (nil: not
-// a variable's).
-func bindCells(elem ParamType, cells map[int64]Object) []Object {
-	var bound []Object
-	for i, s := range elem {
-		if s.Scope != ScopeLocal && s.Scope != ScopeFree {
-			continue
-		}
-		if cell := cells[TypeKey(s)]; cell != nil {
-			if bound == nil {
-				bound = make([]Object, len(elem))
-			}
-			bound[i] = cell
-		}
-	}
-	return bound
 }
 
 // elemResolver resolves the symbols of elem: what bound has of them (a cell
@@ -92,26 +67,101 @@ func elemResolver(vm *VM, elem ParamType, bound []Object) func(*SymbolInfo) (Obj
 	}
 }
 
-// structuralCells are the local and free variables the element types of a
-// structural type constant name: their keys, their symbols; nil when none.
-func structuralCells(obj Object) (keys Array, cells []*SymbolInfo) {
-	var elem ParamType
-	switch t := obj.(type) {
-	case *ArrayType:
-		// the element types, and the variables the sizes name
-		elem = append(append(ParamType{}, t.Elem...), t.SizeSyms...)
-	case *PtrType:
-		elem = t.Elem
-	default:
-		return nil, nil
-	}
-	seen := map[int64]bool{}
-	for _, s := range elem {
-		if (s.Scope == ScopeLocal || s.Scope == ScopeFree) && !seen[TypeKey(s)] {
-			seen[TypeKey(s)] = true
-			keys = append(keys, Int(TypeKey(s)))
-			cells = append(cells, s)
-		}
+// typeCells are the local and free variables a type names: their keys (TypeKey)
+// and their symbols, found by walking the constants its types write.
+type typeCells struct {
+	constants []Object
+	// skip is the name of a type that is not one of them: the interface being
+	// declared; named, that it is named
+	skip   string
+	named  bool
+	cells  []*SymbolInfo
+	seen   map[int64]bool
+	walked map[Object]bool
+}
+
+func newTypeCells(constants []Object, skip string) *typeCells {
+	return &typeCells{constants: constants, skip: skip}
+}
+
+// keys are the keys of the cells; nil when there are none.
+func (w *typeCells) keys() (keys Array) {
+	for _, s := range w.cells {
+		keys = append(keys, Int(TypeKey(s)))
 	}
 	return
+}
+
+func (w *typeCells) symbols(syms ParamType) {
+	for _, s := range syms {
+		switch s.Scope {
+		case ScopeLocal, ScopeFree, ScopeGlobal:
+			if w.skip != "" && s.Name == w.skip {
+				w.named = true
+			} else if s.Scope != ScopeGlobal && !w.seen[TypeKey(s)] {
+				if w.seen == nil {
+					w.seen = map[int64]bool{}
+				}
+				w.seen[TypeKey(s)] = true
+				w.cells = append(w.cells, s)
+			}
+		case ScopeConstant:
+			w.object(w.constants[s.Index])
+		}
+	}
+}
+
+func (w *typeCells) header(h *FuncHeaderObject) {
+	if h == nil {
+		return
+	}
+	for _, list := range []Array{h.Params, h.NamedParams, h.Return} {
+		for _, o := range list {
+			if ti, _ := o.(*TypedIdent); ti != nil {
+				w.symbols(ti.TypesSymbols)
+			}
+		}
+	}
+}
+
+// object walks a structural type constant.
+func (w *typeCells) object(o Object) {
+	switch t := o.(type) {
+	case *ArrayType:
+		// the element types, and the variables the sizes name
+		w.symbols(t.Elem)
+		w.symbols(t.SizeSyms)
+	case *PtrType:
+		w.symbols(t.Elem)
+	case *FuncHeaderObject:
+		w.header(t)
+	case *MethodInterface:
+		for _, h := range t.Headers {
+			w.header(h)
+		}
+	case *Interface:
+		if w.walked[t] {
+			return
+		}
+		if w.walked == nil {
+			w.walked = map[Object]bool{}
+		}
+		w.walked[t] = true
+		for _, f := range t.Fields {
+			w.symbols(f.TypesSymbols)
+		}
+		if t.Elem != nil {
+			w.symbols(t.Elem.TypesSymbols)
+		}
+		for _, m := range t.Methods {
+			for _, h := range m.Headers {
+				w.header(h)
+			}
+		}
+		for _, cf := range t.ContextFuncs {
+			for _, h := range cf.Headers {
+				w.header(h)
+			}
+		}
+	}
 }

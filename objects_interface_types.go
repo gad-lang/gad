@@ -84,48 +84,133 @@ func (b *ifaceTypesBinder) bind(i *Interface) *Interface {
 	if i.Elem != nil {
 		cp.Elem = b.field(&cp, i.Elem)
 	}
+	cp.Methods = make([]*InterfaceMethod, len(i.Methods))
+	for k, m := range i.Methods {
+		mcp := *m
+		mcp.Iface, mcp.Headers = &cp, b.headers(m.Headers)
+		cp.Methods[k] = &mcp
+	}
+	cp.ContextFuncs = make([]*InterfaceContextFunc, len(i.ContextFuncs))
+	for k, cf := range i.ContextFuncs {
+		fcp := *cf
+		fcp.Headers = b.headers(cf.Headers)
+		cp.ContextFuncs[k] = &fcp
+	}
 	return &cp
 }
 
 func (b *ifaceTypesBinder) field(iface *Interface, f *InterfaceField) *InterfaceField {
 	cp := *f
 	cp.Iface = iface
-	for k, s := range f.TypesSymbols {
+	cp.Bound = b.symbols(f.TypesSymbols, f.Bound)
+	return &cp
+}
+
+// symbols is what the type symbols syms are bound to, by their index: bound,
+// with the interface itself, the cells and the structural types (constants)
+// naming them; bound itself when they name none.
+func (b *ifaceTypesBinder) symbols(syms ParamType, bound []Object) []Object {
+	copied := false
+	for k, s := range syms {
 		var v Object
 		switch s.Scope {
 		case ScopeLocal, ScopeFree, ScopeGlobal:
-			if s.Name == b.self {
+			if b.root != nil && s.Name == b.self {
 				v = b.root
 			} else if cell := b.cells[TypeKey(s)]; cell != nil {
 				v = cell
 			}
 		case ScopeConstant:
 			if b.vm != nil {
-				switch nested := b.vm.constants[s.Index].(type) {
-				case *Interface:
-					v = b.bind(nested)
-				case *ArrayType:
-					// `items []Item`: its element types bound too
-					if bound := bindCells(nested.Elem, b.cells); bound != nil {
-						cp := *nested
-						cp.Bound = bound
-						v = &cp
-					}
-				case *PtrType:
-					if bound := bindCells(nested.Elem, b.cells); bound != nil {
-						cp := *nested
-						cp.Bound = bound
-						v = &cp
-					}
-				}
+				v = b.constant(b.vm.constants[s.Index])
 			}
 		}
 		if v != nil {
-			if cp.Bound == nil {
-				cp.Bound = make([]Object, len(f.TypesSymbols))
+			if !copied {
+				bound = append(make([]Object, 0, len(syms)), bound...)
+				for len(bound) < len(syms) {
+					bound = append(bound, nil)
+				}
+				copied = true
 			}
-			cp.Bound[k] = v
+			bound[k] = v
 		}
+	}
+	return bound
+}
+
+// constant is the structural type o bound; nil when it names nothing to bind.
+func (b *ifaceTypesBinder) constant(o Object) Object {
+	switch t := o.(type) {
+	case *Interface:
+		return b.bind(t)
+	case *ArrayType:
+		// `items []Item`: its element types, and its sizes
+		elem, size := b.symbols(t.Elem, t.Bound), b.symbols(t.SizeSyms, t.SizeBound)
+		if elem != nil || size != nil {
+			cp := *t
+			cp.Bound, cp.SizeBound = elem, size
+			return &cp
+		}
+	case *PtrType:
+		if elem := b.symbols(t.Elem, t.Bound); elem != nil {
+			cp := *t
+			cp.Bound = elem
+			return &cp
+		}
+	case *FuncHeaderObject:
+		return b.header(t)
+	case *MethodInterface:
+		cp := *t
+		cp.Headers = b.headers(t.Headers)
+		return &cp
+	}
+	return nil
+}
+
+func (b *ifaceTypesBinder) headers(hs []*FuncHeaderObject) []*FuncHeaderObject {
+	out := make([]*FuncHeaderObject, len(hs))
+	for i, h := range hs {
+		out[i] = b.header(h)
+	}
+	return out
+}
+
+// header is h with the types of its params and its return bound; h itself
+// when they name nothing to bind.
+func (b *ifaceTypesBinder) header(h *FuncHeaderObject) *FuncHeaderObject {
+	if h == nil {
+		return nil
+	}
+	changed := false
+	idents := func(arr Array) Array {
+		var out Array
+		for i, o := range arr {
+			ti, _ := o.(*TypedIdent)
+			if ti == nil {
+				continue
+			}
+			bound := b.symbols(ti.TypesSymbols, nil)
+			if bound == nil {
+				continue
+			}
+			if out == nil {
+				out = append(make(Array, 0, len(arr)), arr...)
+			}
+			cp := *ti
+			cp.Bound = bound
+			out[i] = &cp
+			changed = true
+		}
+		if out == nil {
+			return arr
+		}
+		return out
+	}
+	cp := *h
+	cp.Params, cp.NamedParams, cp.Return = idents(h.Params), idents(h.NamedParams), idents(h.Return)
+	if !changed {
+		return h
 	}
 	return &cp
 }

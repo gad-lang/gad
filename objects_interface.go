@@ -182,6 +182,9 @@ type InterfaceField struct {
 	Name         string
 	TypesSymbols ParamType   // compile-time type symbols
 	Types        ObjectTypes // resolved types (when built at run time)
+	// Assigners are the structural types of a field built in Go (WithField): an
+	// interface, a function header (NewFuncType).
+	Assigners TypeAssignerArray
 	// Bound holds, by the index of TypesSymbols, what a symbol is bound to
 	// where the interface was declared — itself, a variable's cell, a nested
 	// interface bound (InterfaceTypesFunc) —; nil, read in the current frame.
@@ -462,69 +465,13 @@ func (i *Interface) contextFuncOK(vm *VM, cf *InterfaceContextFunc) (bool, error
 	if cf.Fn == nil {
 		return false, nil
 	}
-	var sigs []ParamsTypes
-	if err := SplitCaller(vm, cf.Fn,
-		func(_ CallerObject, types ParamsTypes) error { sigs = append(sigs, types); return nil },
-		func(_ CallerObject) error { sigs = append(sigs, nil); return nil },
-	); err != nil {
-		return false, nil
-	}
+	sigs := funcSigsOf(vm, cf.Fn)
 	for _, h := range cf.Headers {
-		matched := false
-		for _, sig := range sigs {
-			if sig == nil || i.headerMatchesCtxSig(vm, h, sig) {
-				matched = true
-				break
-			}
-		}
-		if !matched {
+		if !headerMatchesAny(vm, h, sigs) {
 			return false, nil
 		}
 	}
 	return true, nil
-}
-
-// headerMatchesCtxSig reports whether a context-func header matches a signature,
-// like headerMatchesSig but a `@self` param matches when the signature slot
-// accepts this interface (untyped, or typed with the interface).
-func (i *Interface) headerMatchesCtxSig(vm *VM, h *FuncHeaderObject, sig ParamsTypes) bool {
-	if len(h.Params) != len(sig) {
-		return false
-	}
-	for idx, p := range h.Params {
-		ti, _ := p.(*TypedIdent)
-		if ti == nil {
-			return false
-		}
-		if ti.Self {
-			if !selfParamMatches(sig[idx].Items()) {
-				return false
-			}
-			continue
-		}
-		hts, _ := ti.resolveTypes(vm)
-		if !paramMatches(hts, sig[idx].Items()) {
-			return false
-		}
-	}
-	return true
-}
-
-// selfParamMatches reports whether a signature param slot accepts the interface
-// (the `@self` type). Since a structural interface is not a concrete ObjectType,
-// it is representable in a signature only as an untyped (Any) slot; so `@self`
-// matches an untyped slot — the function must accept the interface's objects
-// there.
-func selfParamMatches(sigTypes ObjectTypes) bool {
-	if len(sigTypes) == 0 {
-		return true
-	}
-	for _, t := range sigTypes {
-		if t == nil || t == TAny {
-			return true
-		}
-	}
-	return false
 }
 
 // classInstanceSatisfies is the ClassInstance-specific satisfaction check: each
@@ -635,6 +582,9 @@ func ifaceFieldTypeOK(vm *VM, f *InterfaceField, v Object) (bool, error) {
 	for _, t := range f.Types {
 		typeVals = append(typeVals, t)
 	}
+	for _, t := range f.Assigners {
+		typeVals = append(typeVals, t)
+	}
 	if vm != nil {
 		for k := range f.TypesSymbols {
 			tv, err := f.typeValue(vm, k)
@@ -677,6 +627,7 @@ func (f *InterfaceField) resolveAssigners(vm *VM) []TypeAssigner {
 	for _, t := range f.Types {
 		out = append(out, t)
 	}
+	out = append(out, f.Assigners...)
 	if len(out) == 0 && vm != nil {
 		for k := range f.TypesSymbols {
 			if tv, err := f.typeValue(vm, k); err == nil {
@@ -1211,9 +1162,9 @@ func (m *ifaceMerger) addField(f *InterfaceField) error {
 	if err := m.claimKind(f.Name, "field"); err != nil {
 		return err
 	}
-	key := ifaceTypesKey(f.Types, f.TypesSymbols)
+	key := strings.Join(f.typeNames(), "|")
 	if prev, ok := m.field[f.Name]; ok {
-		if ifaceTypesKey(prev.Types, prev.TypesSymbols) != key {
+		if strings.Join(prev.typeNames(), "|") != key {
 			return ErrInterfaceMemberConflict.NewErrorf(
 				"field %q is declared with conflicting types across interfaces", f.Name)
 		}
@@ -1294,23 +1245,6 @@ func (m *ifaceMerger) addMethod(meth *InterfaceMethod) error {
 
 func (m *ifaceMerger) finish() *Interface { return m.out }
 
-// ifaceTypesKey renders a field's declared types (resolved ObjectTypes or their
-// compile-time symbols) as a stable, order-preserving key for comparison.
-func ifaceTypesKey(types ObjectTypes, syms ParamType) string {
-	if len(types) > 0 {
-		parts := make([]string, len(types))
-		for i, t := range types {
-			parts[i] = t.Name()
-		}
-		return strings.Join(parts, "|")
-	}
-	parts := make([]string, len(syms))
-	for i, s := range syms {
-		parts[i] = s.Name
-	}
-	return strings.Join(parts, "|")
-}
-
 // headerParamsKey / headerReturnKey render a header's parameter (incl. named) and
 // return type lists as stable keys, so two headers are the "same overload" when
 // their params match and "conflicting" when params match but returns differ.
@@ -1358,9 +1292,30 @@ func typedIdentsKey(arr Array) string {
 // Fluid construction. Each method appends a member and returns the interface so
 // calls can be chained. The appended member's Iface back-reference is set.
 
-// WithField appends a typed field.
-func (i *Interface) WithField(name string, types ...ObjectType) *Interface {
-	i.Fields = append(i.Fields, &InterfaceField{Iface: i, Name: name, Types: types})
+// WithField appends a typed field. A type is any type: a concrete one, or a
+// structural one — an interface, a function header (NewFuncType).
+func (i *Interface) WithField(name string, types ...TypeAssigner) *Interface {
+	f := &InterfaceField{Iface: i, Name: name}
+	f.setTypes(types)
+	i.Fields = append(i.Fields, f)
+	return i
+}
+
+// setTypes adds the types to f: the concrete ones, and the structural ones.
+func (f *InterfaceField) setTypes(types []TypeAssigner) {
+	for _, t := range types {
+		if ot, ok := t.(ObjectType); ok {
+			f.Types = append(f.Types, ot)
+		} else {
+			f.Assigners = append(f.Assigners, t)
+		}
+	}
+}
+
+// WithNullableField appends a typed field that may be nil, or absent: `name? T`.
+func (i *Interface) WithNullableField(name string, types ...TypeAssigner) *Interface {
+	i.WithField(name, types...)
+	i.Fields[len(i.Fields)-1].Nullable = true
 	return i
 }
 
@@ -1412,10 +1367,13 @@ func (f *InterfaceField) typesString() string {
 }
 
 func (f *InterfaceField) typeNames() []string {
-	if len(f.Types) > 0 {
-		names := make([]string, len(f.Types))
-		for i, t := range f.Types {
-			names[i] = t.Name()
+	if len(f.Types)+len(f.Assigners) > 0 {
+		names := make([]string, 0, len(f.Types)+len(f.Assigners))
+		for _, t := range f.Types {
+			names = append(names, t.Name())
+		}
+		for _, t := range f.Assigners {
+			names = append(names, TypeAssignerName(t))
 		}
 		return names
 	}
@@ -1445,7 +1403,11 @@ func (f *InterfaceField) IndexGet(vm *VM, index Object) (Object, error) {
 		return Str(f.Name), nil
 	case "types":
 		if len(f.TypesSymbols) == 0 || vm == nil {
-			return objectArray(f.Types), nil
+			types := objectArray(f.Types)
+			for _, t := range f.Assigners {
+				types = append(types, t)
+			}
+			return types, nil
 		}
 		out := make(Array, len(f.TypesSymbols))
 		for i := range f.TypesSymbols {

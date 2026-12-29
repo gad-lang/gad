@@ -647,7 +647,9 @@ implements(fn callable, mi) <bool>
 ```
 
 Reports whether the callable `fn` provides every function header required by
-the method interface `mi` (a `meti { … }` value).
+the method interface `mi` (a `meti { … }` value), or the header `mi`
+(`<(x int) <int>>`): as many parameters, each taking the type given, and a
+return of the type asked — of those that are declared.
 Example:
 ```gad
 implements(func(x int) => x, meti { (x int) })

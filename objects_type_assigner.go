@@ -53,6 +53,9 @@ func canAssignByType(t ObjectType, obj Object) (bool, error) {
 // TypeAssignerName returns a display name for a type assigner (an ObjectType's
 // Name, a meti/interface's Name, else its ToString).
 func TypeAssignerName(t TypeAssigner) string {
+	if h, ok := t.(*FuncHeaderObject); ok {
+		return h.typeName()
+	}
 	if n, ok := t.(interface{ Name() string }); ok {
 		return n.Name()
 	}

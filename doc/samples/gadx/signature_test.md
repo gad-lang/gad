@@ -19,6 +19,12 @@ Run these with:  gad test signature_test.gadx
 price(value? int|float; currency? str = "R$")
 ```
 
+### page
+
+```gadx
+page(rows Rows; offset int = 0)
+```
+
 ## Functions
 
 ### position
@@ -102,4 +108,21 @@ total[T int|float](v T) <T>
 
 @test markup
 	! t.equal gadx.render(total(5)) "<b>5</b>"
+
+// the type of a function, by its header: named, in a parameter
+~ const Rows = <(offset int, limit int) <array>>
+
+@comp page(rows Rows; offset int = 0)
+	ul
+		@for row in rows(offset, 2)
+			li {= row }
+
+@test function_type
+	~~
+	names := ["a", "b", "c", "d"]
+	t.equal(gadx.render(page((offset, limit) => names[offset:offset+limit]; offset=1)), "<ul><li>b</li><li>c</li></ul>")
+	message := ""
+	try { page((name str) => []) } catch err { message = str(err) }
+	t.contains(message, "Rows")
+	~~
 ```
