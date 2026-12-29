@@ -41,9 +41,9 @@ func gadxDoc(path string, src []byte) (string, error) {
 		case *gadxnode.ExportStmt:
 			exports = append(exports, gadxEntry(f, d.Name, gadxExportValue(d.Value), d.Doc, d.Pos()))
 		case *gadxnode.CompDecl:
-			comps = append(comps, gadxEntry(f, d.Name, gadxParams(d.ParamsRaw), d.Doc, d.Pos()))
+			comps = append(comps, gadxEntry(f, d.Name, gadxnode.DocSignature(d.TypeParams, gadxParams(d.ParamsRaw), d.Return), d.Doc, d.Pos()))
 		case *gadxnode.FuncDecl:
-			funcs = append(funcs, gadxEntry(f, d.Name, gadxParams(d.ParamsRaw), d.Doc, d.Pos()))
+			funcs = append(funcs, gadxEntry(f, d.Name, gadxnode.DocSignature(d.TypeParams, gadxParams(d.ParamsRaw), d.Return), d.Doc, d.Pos()))
 		case *gadxnode.ParamStmt:
 			params = append(params, gadxEntry(f, "@param", gadxDeclSig(d.Decl, "param"), d.Doc, d.Pos()))
 		case *gadxnode.ConstStmt:

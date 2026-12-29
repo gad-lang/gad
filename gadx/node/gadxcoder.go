@@ -1205,16 +1205,29 @@ func formatGadBlock(src, prefix string, flags gnode.CodeWriteContextFlag, maxCol
 	return strings.Trim(dedentRaw(src), "\n")
 }
 
+// signatureGadx is what follows the name of a directive: `[T constraint]`,
+// `(params)`, ` <return>`. No parameters, no parentheses (`@main`, `@comp
+// name`), but between the two others.
+func signatureGadx(typeParams []*gnode.TypedIdentExpr, params *gnode.FuncParams, ret []*gnode.TypedIdentExpr) string {
+	p := "()"
+	if params != nil {
+		p = params.String()
+	}
+	if p == "()" && len(typeParams) == 0 && len(ret) == 0 {
+		return ""
+	}
+	return gnode.FormatTypeParams(typeParams) + p + gnode.FormatFuncReturn(ret)
+}
+
+// DocSignature is the signature of a documented directive, params its
+// parameters as written, in parentheses.
+func DocSignature(typeParams []*gnode.TypedIdentExpr, params string, ret []*gnode.TypedIdentExpr) string {
+	return gnode.FormatTypeParams(typeParams) + params + gnode.FormatFuncReturn(ret)
+}
+
 func (f *FuncDecl) WriteGadx(ctx *GadxCodeWriteContext) {
 	writeDoc(ctx, f.Doc)
-	line := "@func " + f.Name
-	if f.Params != nil {
-		// `@func name`, not `@func name()`
-		if p := f.Params.String(); p != "()" {
-			line += p
-		}
-	}
-	ctx.WriteLine(line)
+	ctx.WriteLine("@func " + f.Name + signatureGadx(f.TypeParams, f.Params, f.Return))
 	ctx.Depth++
 	ctx.WriteStmts(f.Body)
 	ctx.Depth--
@@ -1234,13 +1247,7 @@ func (c *CompDecl) WriteGadx(ctx *GadxCodeWriteContext) {
 	default:
 		line = "@comp " + c.Name
 	}
-	if c.Params != nil {
-		// No parameters, no parentheses: `@main`, `@comp name`.
-		if p := c.Params.String(); p != "()" {
-			line += p
-		}
-	}
-	ctx.WriteLine(line)
+	ctx.WriteLine(line + signatureGadx(c.TypeParams, c.Params, c.Return))
 	ctx.Depth++
 	ctx.WriteStmts(c.Body)
 	ctx.Depth--

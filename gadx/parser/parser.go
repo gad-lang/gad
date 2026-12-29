@@ -1329,9 +1329,9 @@ const sigFuncPrefix = "func "
 // reconstructing a func expression and parsing it with the Gad parser, so
 // parameter types, type parameters and return types are all supported. sigPos is
 // the source position of the signature's first character; the `func ` prefix is
-// compensated so the signature's tokens keep their original positions. Returns
-// nil when the text does not parse as a function.
-func parseGadxSignature(sig string, sigPos source.Pos) *gnode.FuncType {
+// compensated so the signature's tokens keep their original positions. A text
+// that is no signature gives its errors, each at its position in the source.
+func parseGadxSignature(sig string, sigPos source.Pos) (*gnode.FuncType, []htmlSubError) {
 	// Map the signature's tokens back onto the original source: only the short
 	// `func ` prefix is compensated (parsing directly as a statement, rather than
 	// via parseExprStr, avoids the extra `return ` overhead — so positions still
@@ -1344,41 +1344,52 @@ func parseGadxSignature(sig string, sigPos source.Pos) *gnode.FuncType {
 	}
 	stmt, err := parseGadFirstStmtAt(sigFuncPrefix+sig+" => nil", base, false)
 	if err != nil {
-		return nil
+		return nil, subErrors(sigPos, err, func(off int) source.Pos {
+			if sigPos == source.NoPos {
+				return sigPos
+			}
+			return sigPos + source.Pos(min(max(0, off-len(sigFuncPrefix)), len(sig)))
+		})
 	}
 	switch v := stmt.(type) {
 	case *gnode.FuncStmt:
 		if v.Func != nil {
-			return v.Func.Type
+			return v.Func.Type, nil
 		}
 	case *gnode.ExprStmt:
 		if fe, ok := v.Expr.(*gnode.FuncExpr); ok {
-			return fe.Type
+			return fe.Type, nil
 		}
 	}
-	return nil
+	return nil, []htmlSubError{{sigPos, "expected a signature: name(params) <return>"}}
 }
 
-// sigParts parses a directive signature at sigPos and returns its components,
-// falling back to (fallbackName, nil, empty, nil) when the signature does not
-// parse.
-func sigParts(sig string, sigPos source.Pos, fallbackName string) (name string, typeParams []*gnode.TypedIdentExpr, params *gnode.FuncParams, ret []*gnode.TypedIdentExpr) {
-	// A comp/func name may contain dashes, which are not valid in a Gad
-	// identifier. Replace them only within the leading name (same length, so
-	// parameter/type positions are unchanged); the real name comes from
-	// fallbackName.
+// sigParts parses a directive signature at sigPos and returns its components. A
+// signature that does not parse is an error at its place, never dropped (its
+// params would be unresolved names in the body): empty parts, only to go on.
+func (p *Parser) sigParts(sig string, sigPos source.Pos, fallbackName string) (name string, typeParams []*gnode.TypedIdentExpr, params *gnode.FuncParams, ret []*gnode.TypedIdentExpr) {
+	// A comp/func name may be no Gad identifier (dashes, a word of the
+	// language): one of the same length is read in its place, so positions are
+	// unchanged; the real name comes from fallbackName. A name alone takes no
+	// parameters.
 	parseSig := sig
-	if end := strings.IndexAny(sig, "[( "); end != 0 {
+	if end := strings.IndexAny(sig, "[( <"); end != 0 {
 		if end < 0 {
 			end = len(sig)
 		}
-		parseSig = strings.ReplaceAll(sig[:end], "-", "_") + sig[end:]
+		parseSig = strings.Repeat("x", end) + sig[end:]
+		if end == len(sig) {
+			parseSig += "()"
+		}
 	}
 	// gadx separates named parameters with `,`; Gad uses `;`. Rewrite it (a
 	// length-preserving one-byte change, so positions are kept).
 	parseSig = translateSigParams(parseSig)
 
-	ft := parseGadxSignature(parseSig, sigPos)
+	ft, errs := parseGadxSignature(parseSig, sigPos)
+	for _, e := range errs {
+		p.Error(e.pos, e.msg)
+	}
 	if ft == nil {
 		return fallbackName, nil, &gnode.FuncParams{}, nil
 	}
@@ -2090,7 +2101,7 @@ func (p *Parser) parseFunc() *gadxnode.FuncDecl {
 	sig := stringData(tok, "sig", "")
 	sigOff, _ := strconv.Atoi(stringData(tok, "sigoff", "0"))
 	exported := stringData(tok, "exported", "") == "true"
-	name, typeParams, params, ret := sigParts(sig, tok.Pos+source.Pos(sigOff), stringData(tok, "value", tok.Literal))
+	name, typeParams, params, ret := p.sigParts(sig, tok.Pos+source.Pos(sigOff), stringData(tok, "value", tok.Literal))
 
 	f := &gadxnode.FuncDecl{
 		NodePos:    tok.Pos,
@@ -2122,7 +2133,7 @@ func (p *Parser) parseComp() *gadxnode.CompDecl {
 	sigOff, _ := strconv.Atoi(stringData(tok, "sigoff", "0"))
 	exported := stringData(tok, "exported", "") == "true"
 	main := stringData(tok, "main", "") == "true"
-	name, typeParams, params, ret := sigParts(sig, tok.Pos+source.Pos(sigOff), stringData(tok, "value", tok.Literal))
+	name, typeParams, params, ret := p.sigParts(sig, tok.Pos+source.Pos(sigOff), stringData(tok, "value", tok.Literal))
 
 	comp := &gadxnode.CompDecl{
 		NodePos:    tok.Pos,

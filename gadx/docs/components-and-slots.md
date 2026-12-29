@@ -420,6 +420,24 @@ carry both a type and a default:
     span[class="badge badge--" + kind] {= label}
 ```
 
+### Nullable parameters and return types
+
+`x? T` takes `nil` too; `<T?>` returns it. Several values are named or not, all
+of them: `<tb? array, total int>`.
+
+```gadx
+@func find(id? int) <str?>
+    ~ return id == nil ? nil : "#" + id
+
+@main
+    p {= find(nil) ?? "none"}
+    p {= find(7) ?? "none"}
+```
+
+What a directive builds is markup, never checked against the type it declares; a
+value it returns by `~ return` is. A refused value, like a signature that does
+not parse, is told at its line and column in the `.gadx`.
+
 ### Type unions
 
 Every typed position accepts a **type union** written with `|` — in a parameter

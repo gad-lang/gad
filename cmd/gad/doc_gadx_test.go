@@ -48,6 +48,25 @@ func TestGadxDoc(t *testing.T) {
 	}
 }
 
+// TestGadxDocSignature verifies the whole signature is documented: the type
+// parameters, what is nullable, what it returns.
+func TestGadxDocSignature(t *testing.T) {
+	src := []byte("/** Loads. **/\n@func load[T int|str](v? T; b? int=1) <x? T, y str>\n    | {= v}\n\n" +
+		"/** A cell. **/\n@comp cell(a? int) <int?>\n    p {= a}\n")
+	md, err := (&DocGenerator{NoTest: true}).FromContent("s.gadx", src)
+	if err != nil {
+		t.Fatalf("FromContent: %v", err)
+	}
+	for _, want := range []string{
+		"load</span>[T int|str](v? T; b? int=1) <x? T, y str>",
+		"cell</span>(a? int) <int?>",
+	} {
+		if !strings.Contains(md, want) {
+			t.Fatalf("doc missing %q:\n%s", want, md)
+		}
+	}
+}
+
 // TestGadxDocExport verifies @export (with a full expression value) is
 // documented, with its doc comment.
 func TestGadxDocExport(t *testing.T) {
