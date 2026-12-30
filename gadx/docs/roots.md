@@ -10,7 +10,8 @@ be written by its users: they never read the application's secrets.
 
 `Render.Roots` is an `importers.FileSystem`: its **layers**, in order, each a
 name, the directory its files are named by and its files. A directory on disk is
-opened by `os.OpenRoot` (no `..`, no symbolic link out of it); two layers of the
+read by `os.OpenRoot` (no `..`, no symbolic link out of it), opened at each read
+and never held open between them; two layers of the
 same directory overlay it (a file of the first that has it).
 
 Unset, the roots are the template tree (`workDir`, or the rendered file's

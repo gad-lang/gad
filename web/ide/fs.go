@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -19,7 +20,9 @@ var errOutsideRoot = errors.New("path escapes the workspace root")
 // resolve maps a workspace-relative path to an absolute path inside Root,
 // rejecting traversal outside the workspace. An empty path resolves to Root.
 func (s *Server) resolve(rel string) (string, error) {
-	clean := filepath.Clean("/" + filepath.ToSlash(rel)) // force absolute, strip ..
+	// force absolute, strip .. — by path, not filepath: on Windows the "/:"
+	// of "/:base/…" would be a volume's name
+	clean := path.Clean("/" + filepath.ToSlash(rel))
 	abs := filepath.Join(s.Root, filepath.FromSlash(clean))
 	if abs != s.Root && !strings.HasPrefix(abs, s.Root+string(os.PathSeparator)) {
 		return "", errOutsideRoot

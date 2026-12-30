@@ -3,6 +3,7 @@ package importers_test
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -215,4 +216,39 @@ func TestEmbedRoots(t *testing.T) {
 		}
 		require.NotContains(t, err.Error(), "SECRET", name)
 	}
+}
+
+// Nothing of a directory is held between the reads: a program that made its
+// roots, never closed, has no directory open (on Windows, one that is can
+// not be removed), and what is read is what is there now.
+func TestFileSystemHoldsNothing(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "root")
+	createFiles(t, dir, map[string]string{"a.txt": "1", "d/b.txt": "b"})
+	f, err := importers.NewFileSystem(importers.Layer{Name: "l", Dir: dir})
+	require.NoError(t, err)
+	_, err = f.ReadFile("a.txt")
+	require.NoError(t, err)
+	_, err = f.ReadDir("d")
+	require.NoError(t, err)
+	file, err := f.Open("d/b.txt")
+	require.NoError(t, err)
+	data, err := io.ReadAll(file)
+	require.NoError(t, err)
+	require.Equal(t, "b", string(data))
+	require.NoError(t, file.Close())
+
+	if fds, err := os.ReadDir("/proc/self/fd"); err == nil {
+		for _, fd := range fds {
+			if to, _ := os.Readlink("/proc/self/fd/" + fd.Name()); strings.HasPrefix(to, dir) {
+				t.Errorf("held open: %s", to)
+			}
+		}
+	}
+	require.NoError(t, os.RemoveAll(dir))
+	_, err = f.ReadFile("a.txt")
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	createFiles(t, dir, map[string]string{"a.txt": "2"})
+	data, err = f.ReadFile("a.txt")
+	require.NoError(t, err)
+	require.Equal(t, "2", string(data))
 }

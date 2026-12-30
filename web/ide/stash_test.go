@@ -39,6 +39,9 @@ func TestGitStashes(t *testing.T) {
 		return decode[struct{ Stashes []GitStash }](t, do(t, h, "GET", "/api/ide/git/stashes", nil)).Stashes
 	}
 
+	// the content as it was written (git for Windows gives \r\n by default)
+	git("config", "core.autocrlf", "false")
+
 	if st := list(); len(st) != 0 {
 		t.Fatalf("stashes at first: %v", st)
 	}

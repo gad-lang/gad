@@ -32,7 +32,62 @@ type Layer struct {
 type layer struct {
 	name, dir string
 	fsys      fs.FS
-	root      *os.Root
+}
+
+// rootDir is a directory read by os.OpenRoot (no "..", no symbolic link out
+// of it), opened for each read and closed after it: nothing of the directory
+// is held between the reads. A program lives as long as its roots, and a
+// directory held open can not be removed nor renamed on Windows.
+type rootDir string
+
+var (
+	_ fs.FS         = rootDir("")
+	_ fs.StatFS     = rootDir("")
+	_ fs.ReadFileFS = rootDir("")
+	_ fs.ReadDirFS  = rootDir("")
+)
+
+func (d rootDir) Open(name string) (f fs.File, err error) {
+	err = d.in(func(root fs.FS) (err error) {
+		// the file opened outlives its root
+		f, err = root.Open(name)
+		return
+	})
+	return
+}
+
+func (d rootDir) Stat(name string) (st fs.FileInfo, err error) {
+	err = d.in(func(root fs.FS) (err error) {
+		st, err = fs.Stat(root, name)
+		return
+	})
+	return
+}
+
+func (d rootDir) ReadFile(name string) (data []byte, err error) {
+	err = d.in(func(root fs.FS) (err error) {
+		data, err = fs.ReadFile(root, name)
+		return
+	})
+	return
+}
+
+func (d rootDir) ReadDir(name string) (ents []fs.DirEntry, err error) {
+	err = d.in(func(root fs.FS) (err error) {
+		ents, err = fs.ReadDir(root, name)
+		return
+	})
+	return
+}
+
+// in calls f with the directory opened, closed when it returns.
+func (d rootDir) in(f func(root fs.FS) error) error {
+	root, err := os.OpenRoot(string(d))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return f(root.FS())
 }
 
 // FileSystem is the roots of a program: its layers, in order. It is the
@@ -53,8 +108,8 @@ var (
 	_ fs.GlobFS     = (*FileSystem)(nil)
 )
 
-// NewFileSystem opens the layers: a layer of a Dir without an FS, the
-// directory by os.OpenRoot — left out when it does not exist (a GADPATH
+// NewFileSystem is the layers: a layer of a Dir without an FS, the directory
+// read by os.OpenRoot, opened at each read — left out when it does not exist (a GADPATH
 // entry not made) —; a layer with neither, an error.
 func NewFileSystem(layers ...Layer) (*FileSystem, error) {
 	f := &FileSystem{}
@@ -78,7 +133,8 @@ func NewFileSystem(layers ...Layer) (*FileSystem, error) {
 			if err != nil {
 				return nil, err
 			}
-			ly.root, ly.fsys = root, root.FS()
+			_ = root.Close()
+			ly.fsys = rootDir(ly.dir)
 		}
 		f.layers = append(f.layers, ly)
 	}
@@ -94,16 +150,9 @@ func MustFileSystem(layers ...Layer) *FileSystem {
 	return f
 }
 
-// Close closes the directories it opened.
-func (f *FileSystem) Close() error {
-	var errs []error
-	for _, l := range f.layers {
-		if l.root != nil {
-			errs = append(errs, l.root.Close())
-		}
-	}
-	return errors.Join(errs...)
-}
+// Close does nothing: no directory is held open between the reads. It is
+// kept for who calls it.
+func (f *FileSystem) Close() error { return nil }
 
 // Layers are the names of its layers, in order.
 func (f *FileSystem) Layers() []string {
