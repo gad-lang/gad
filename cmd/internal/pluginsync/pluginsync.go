@@ -26,6 +26,17 @@ type Lang struct {
 	Atoms     []string // true, false, yes, no, nil
 	Constants []string // STDIN, STDOUT, STDERR
 	Builtins  []string // global builtin function names (no import)
+	Types     []string // the builtin types a signature names (int, str, any, …)
+}
+
+// typeNames are the builtin types highlighted as types. The others of the
+// language (`args`, `module`, `range`, …) are left out: their names are also
+// what a program calls its own values. One no longer in the language is
+// dropped by Extract.
+var typeNames = []string{
+	"any", "array", "bool", "buffer", "bytes", "callable", "char", "decimal",
+	"dict", "error", "flag", "float", "int", "iterable", "keyValue",
+	"keyValueArray", "number", "str", "uint", "uuid",
 }
 
 var (
@@ -72,6 +83,12 @@ func Extract() Lang {
 		switch gad.BuiltinObjects[bt].(type) {
 		case *gad.BuiltinFunction, *gad.BuiltinFunctionWithMethods:
 			l.Builtins = append(l.Builtins, name)
+		}
+	}
+
+	for _, name := range typeNames {
+		if _, ok := gad.BuiltinsMap[name]; ok {
+			l.Types = append(l.Types, name)
 		}
 	}
 
@@ -222,6 +239,8 @@ func (l Lang) authFor(name string) ([]string, bool) {
 		return l.Constants, true
 	case "builtins":
 		return l.Builtins, true
+	case "types":
+		return l.Types, true
 	}
 	return nil, false
 }

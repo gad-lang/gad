@@ -50,6 +50,23 @@ func wordRegex(words []string) string {
 	return `\b(?:` + strings.Join(sorted, "|") + `)\b`
 }
 
+// typeRegion is the rule of a `<…>` of types opened by begin, whose `<` is the
+// group 1 or, with no group, the whole match.
+func typeRegion(begin string) tmRule {
+	open := "0"
+	if strings.Contains(begin, "(<)") {
+		open = "1"
+	}
+	return tmRule{
+		Name:          "meta.type.gad",
+		Begin:         begin,
+		End:           `>`,
+		BeginCaptures: map[string]tmCap{open: {Name: "punctuation.definition.type.begin.gad"}},
+		EndCaptures:   map[string]tmCap{"0": {Name: "punctuation.definition.type.end.gad"}},
+		Patterns:      []tmRule{{Include: "#typeNames"}},
+	}
+}
+
 // TextMateGrammar generates the Gad TextMate grammar (source.gad) from the
 // current language vocabulary, for the VS Code extension's syntax highlighting.
 func TextMateGrammar() ([]byte, error) {
@@ -249,8 +266,39 @@ func TextMateGrammar() ([]byte, error) {
 		"indexEnd": {Patterns: []tmRule{
 			{Name: "variable.language.gad", Match: `(?<=\[)\s*\bend\b|\bend\b(?=\s*[\]:+\-*/])`},
 		}},
+		// What a header returns, `func(…) <T>`, and a header as a type,
+		// `<(…) <T>>`: the names between the `<` and the `>` are types. A `<`
+		// is one of these only when its `>` closes on the line and what follows
+		// may follow a header (a body, `=>`, the end of an item or of the
+		// line), so a comparison (`f(x) < y`, `a < (b + c)`) stays one.
+		"types": {Patterns: []tmRule{
+			typeRegion(`<(?=\((?:[^()]|\([^()]*\))*\)\s*(?:<[^<>]*>)?\s*>)`),
+			typeRegion(`(?<=\))\s*(<)(?=[^<>=;{}]*(?:<[^<>]*(?:<[^<>]*>[^<>]*)?>[^<>=;{}]*)*>\s*(?:$|[{,;)>\]|]|=>|=(?!=)|:=|//|/\*|begin\b))`),
+		}},
+		"typeNames": {Patterns: []tmRule{
+			{Include: "#comments"},
+			{Include: "#types"},
+			{Begin: `\(`, End: `\)`, Patterns: []tmRule{{Include: "$self"}}},
+			// a value named: `<tb? Table, p Point>`
+			{Name: "variable.parameter.gad", Match: `\b[A-Za-z_]\w*(?=\??\s+[A-Za-z_\[*<])`},
+			{Name: "support.type.gad", Match: `(?<!\.)` + wordRegex(lang.Types)},
+			{Name: "constant.language.gad", Match: `\bnil\b`},
+			{Name: "constant.numeric.gad", Match: `\b\d+\b`},
+			{Name: "entity.name.type.gad", Match: `\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*`},
+			{Name: "keyword.operator.gad", Match: `\.\.|\*\*?|[|?&]`},
+		}},
+		// A builtin type where a name of the program's cannot be: not a
+		// selector (`x.str`), a key (`{str: 1}`, `(;str=1)`) nor a param's name
+		// (`error str`).
+		"builtinTypes": {Patterns: []tmRule{
+			{Name: "variable.other.property.gad", Match: `(?:(?<=[{(\[;,])|^)\s*\K` + wordRegex(lang.Types) + `(?=\s*(?::(?![:=>])|=(?![=>])))`},
+			{Name: "support.type.gad", Match: `(?<!\.)` + wordRegex(lang.Types) + `(?!\??\s+(?!(?:in|ain|or|is|if|else|begin)\b)[A-Za-z_])`},
+		}},
 		"keywords": {Patterns: []tmRule{
 			{Name: "keyword.control.gad", Match: wordRegex(plainKeywords)},
+			// `new(…)`: a value of the type of where it is, and the constructor
+			// of a class; `new` without its `(` is a name.
+			{Name: "keyword.operator.new.gad", Match: `(?<!\.)\bnew\b(?=\s*\()`},
 			// Contextual declaration keywords: `class`/`mixin` before `{` or a
 			// `NAME {` body, `interface` also before `[` (an array interface,
 			// `interface [] { … }` / `interface NAME [] …`).
@@ -321,6 +369,8 @@ func TextMateGrammar() ([]byte, error) {
 			{Include: "#numbers"},
 			{Include: "#keywordNames"},
 			{Include: "#indexEnd"},
+			{Include: "#types"},
+			{Include: "#builtinTypes"},
 			{Include: "#keywords"},
 			{Include: "#specials"},
 			{Include: "#operators"},

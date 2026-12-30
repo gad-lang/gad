@@ -419,3 +419,37 @@ test("the pipe |> and the item by item operators .op are one operator token", ()
   }
   expect(scopesOf("y := a.+(1; nested)", ".+")).toContain("keyword.operator.gad");
 });
+
+test("the types a header returns, and a header as a type", () => {
+  const h = "Rows := <(offset int, limit int) <array, lc.Page>>";
+  expect(scopesOf(h, "int")).toContain("support.type.gad");
+  expect(scopesOf(h, "array")).toContain("support.type.gad");
+  expect(scopesOf(h, "lc.Page")).toContain("entity.name.type.gad");
+  const f = "f := func(x? T) <tb? Table, p Point> => x";
+  expect(scopesOf(f, "tb")).toContain("variable.parameter.gad");
+  expect(scopesOf(f, "Table")).toContain("entity.name.type.gad");
+  expect(scopesOf(f, "Point")).toContain("entity.name.type.gad");
+  // every `<` closes: the body is code again
+  const last = tokenize("func f() <[]T?> { return }").at(-1)!;
+  expect(last.scopes).not.toContain("meta.type.gad");
+});
+
+test("a comparison is not a list of types", () => {
+  for (const line of ["x := f(a) < b", "f(a) < b && c > d", "x := a <(b + c)"]) {
+    expect(tokenize(line).some((t) => t.scopes.includes("meta.type.gad"))).toBe(false);
+  }
+});
+
+test("`new(…)` is a keyword, `new` elsewhere a name", () => {
+  expect(scopesOf("var p Page = new(; title=1)", "new")).toContain("keyword.operator.new.gad");
+  for (const line of ["new := 1", "x.new(1)"]) {
+    expect(tokenize(line).some((t) => t.scopes.includes("keyword.operator.new.gad"))).toBe(false);
+  }
+});
+
+test("a builtin type is a type but where a name is", () => {
+  expect(scopesOf("func(a str) {}", "str")).toContain("support.type.gad");
+  for (const [line, name] of [["x.str", "str"], ["d := {str: 1}", "str"], ["func(error str) {}", "error"]]) {
+    expect(tokenize(line).some((t) => t.text.includes(name) && t.scopes.includes("support.type.gad"))).toBe(false);
+  }
+});

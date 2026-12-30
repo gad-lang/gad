@@ -14,7 +14,7 @@ func main() {
 	pluginsync.RunCLI(pluginsync.Target{
 		Name:   "prism-gad",
 		Dir:    "web/plugins/js/prism-gad",
-		File:   "web/plugins/js/prism-gad/src/index.ts",
-		Arrays: []string{"keywords", "atoms", "builtins"},
+		File:   "web/plugins/js/prism-gad/src/gad-grammar.ts",
+		Arrays: []string{"keywords", "atoms", "builtins", "types"},
 	})
 }

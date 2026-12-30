@@ -15,6 +15,6 @@ func main() {
 		Name:   "codemirror-gad",
 		Dir:    "web/plugins/js/codemirror-gad",
 		File:   "web/plugins/js/codemirror-gad/src/keywords.ts",
-		Arrays: []string{"keywords", "atoms", "constants", "builtins"},
+		Arrays: []string{"keywords", "atoms", "constants", "builtins", "types"},
 	})
 }

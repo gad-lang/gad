@@ -290,3 +290,24 @@ test("a tag merely named like a word starting with `script` is an ordinary tag",
   const t = tokenizeLines(["@main", "\tscripts x", "\t\tp y"]);
   expect(t[2].some((x) => x.scopes.some((s) => s.includes("javascript")))).toBe(false);
 });
+
+test("a line of Gad goes on to where its brackets close", () => {
+  const t = tokenizeLines(["@func many(", "    a int,", '    b str = "(") <int>', "    p ok"]);
+  expect(t[1].find((x) => x.text === "int")!.scopes).toContain("support.type.gad");
+  expect(t[1].some((x) => x.scopes.includes("entity.name.tag.gadx"))).toBe(false);
+  expect(t[2].some((x) => x.scopes.includes("meta.type.gad"))).toBe(true);
+  expect(t[3].find((x) => x.text === "p")!.scopes).toContain("entity.name.tag.gadx");
+
+  const c = tokenizeLines(["+card(;", "    title = 1,", ")", "p ok"]);
+  expect(c[1].some((x) => x.scopes.includes("entity.name.tag.gadx"))).toBe(false);
+  expect(c[3].find((x) => x.text === "p")!.scopes).toContain("entity.name.tag.gadx");
+});
+
+test("`name := value` is a variable, not a tag", () => {
+  for (const line of ["items := [1]", "items = 1", "$n += 1"]) {
+    const t = tokenizeLines([line])[0];
+    expect(t[0].scopes).toContain("variable.other.gadx");
+    expect(t.some((x) => x.scopes.includes("entity.name.tag.gadx"))).toBe(false);
+  }
+  expect(tokenizeLines(["p text"])[0][0].scopes).toContain("entity.name.tag.gadx");
+});
