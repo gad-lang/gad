@@ -37,7 +37,7 @@ the first time). It needs VirtualBox (`VBoxManage`), `curl`, and the space:
 | `WINVM_DIR` | `.winvm` |
 | `WINVM_NAME` | `gad-winvm` |
 | `WINVM_MEMORY` / `WINVM_CPUS` / `WINVM_DISK_MB` | `6144` / `4` / `65536` |
-| `WINVM_GO` / `WINVM_BUN` | the CI's: `1.26.9` / `1.3.14` |
+| `WINVM_GO` / `WINVM_BUN` | the CI's: `1.26.12` / `1.3.14` |
 | `WINVM_TARGETS` | `web-build test build-cli generate-all` |
 | `WINVM_IMAGE` | `Windows Server 2022 Standard Evaluation` (Server Core) |
 | `WINVM_ISO_SHA256` | the sha256 of the ISO Microsoft publishes: another refused |
