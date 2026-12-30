@@ -43,6 +43,9 @@ func gitRepo(t *testing.T) (repo string, h http.Handler) {
 		}
 	}
 	run("init", "-q", "-b", "main")
+	// the author of what the server commits: the machine may have none (a CI's)
+	run("config", "user.name", "Ann")
+	run("config", "user.email", "ann@example.com")
 	write("src/a.gad", "x := 1\ny := 2\nz := 3\nreturn x\n")
 	write("src/old.gad", "one\ntwo\nthree\nfour\n")
 	write("README", "out of the workspace\n")
@@ -478,7 +481,7 @@ func TestGitCommitNew(t *testing.T) {
 	if w := do(t, h, "POST", "/api/ide/git/commit/new", map[string]any{"message": "all"}); w.Code != 200 {
 		t.Fatalf("commit all: %d %s", w.Code, w.Body)
 	}
-	if got := git("log", "-1", "--format=%an|%s"); !strings.HasSuffix(got, "|all") {
+	if got := git("log", "-1", "--format=%an|%s"); got != "Ann|all" {
 		t.Fatalf("log = %q", got)
 	}
 	if got := git("status", "--porcelain"); got != "M README" {
