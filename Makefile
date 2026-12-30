@@ -259,9 +259,13 @@ samples-doc: generate-api
 # *.test.ts under web/** (across all workspace members), so new tests are picked
 # up without wiring. It errors out when there are none, so only invoke it once at
 # least one test file exists. Needs bun.
+#
+# The tests of ide-vuetify import the packages of the workspace by their dist/
+# (@gad-lang/git-vuetify's, the editor plugins'), which no repository keeps:
+# built first.
 .PHONY: web-test
-web-test:
-	cd web && bun install --frozen-lockfile
+web-test: plugins-js
+	cd web/git-vuetify && bun run build
 	@if find web \( -name '*.test.ts' -o -name '*.test.tsx' -o -name '*.spec.ts' \) \
 		-not -path '*/node_modules/*' | grep -q .; then \
 		echo "==> web: bun test"; cd web && bun test; \
