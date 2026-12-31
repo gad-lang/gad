@@ -133,7 +133,6 @@ func (c *Compiler) buildEnum(nd *node.EnumExpr, name string) (*Enum, error) {
 // error is of its item.
 func (c *Compiler) enumOfSteps(nd *node.EnumExpr, name string, steps []enumStep) (*Enum, error) {
 	enum := NewEnum(name, c.module)
-	enum.Decl = int(nd.Pos())
 	var err error
 	if enum.Meta, err = c.evalMeta(nd, nd.Meta); err != nil {
 		return nil, err
@@ -217,11 +216,11 @@ func (c *Compiler) constantParent(e node.Expr) (Object, bool, error) {
 	case *node.ParenExpr:
 		return c.constantParent(t.Expr)
 	case *node.EnumExpr:
-		_, args, err := c.enumSteps(t)
+		steps, args, err := c.enumSteps(t)
 		if err != nil || args != nil {
 			return nil, false, err
 		}
-		enum, err := c.buildEnum(t, "")
+		enum, err := c.enumOfSteps(t, "", steps)
 		return enum, err == nil, err
 	case *node.ArrayExpr:
 		arr := make(Array, 0, len(t.Elements))

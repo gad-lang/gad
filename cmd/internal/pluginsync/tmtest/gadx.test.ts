@@ -311,3 +311,13 @@ test("`name := value` is a variable, not a tag", () => {
   }
   expect(tokenizeLines(["p text"])[0][0].scopes).toContain("entity.name.tag.gadx");
 });
+
+test("an @enum of several lines, with the items `*Parent` and `**Expr`", () => {
+  const lines = tokenizeLines(["@enum Staff (", "\t*Perm", "\t**{Audit: {value: 20}}", "\tApprove // 21", ")", "", "@main", "\tul"]);
+  const scopes = (l: number, text: string) => lines[l].find((t) => t.text.trim() === text)?.scopes.join(" ") ?? "";
+  expect(scopes(1, "*")).toContain("keyword.operator.gad");
+  expect(scopes(2, "**")).toContain("keyword.operator.gad");
+  expect(scopes(2, "20")).toContain("constant.numeric.gad");
+  expect(scopes(3, "// 21")).toContain("comment.line");
+  expect(scopes(7, "ul")).toContain("entity.name.tag"); // the enum ended
+});

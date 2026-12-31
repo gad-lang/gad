@@ -76,6 +76,9 @@ type WriteContext struct {
 	Context        context.Context
 	EmbeddedWriter EmbeddedWriter
 	Writer
+
+	// enums are the number of those written (enumRef).
+	enums map[*gad.Enum]int
 }
 
 func NewWriteContext(ctx context.Context, writer Writer, opt ...WriteContextOption) *WriteContext {
@@ -104,9 +107,8 @@ type ReadContext struct {
 	GoModules      GoModules
 	EmbeddedReader io.ReaderAt
 
-	// enums are those read, by their declaration: one that is also a parent
-	// of another is the same.
-	enums map[enumKey]*gad.Enum
+	// enums are those read, in the order they end (enumRef).
+	enums []*gad.Enum
 }
 
 type EncodeFunc func(ctx *WriteContext, o any) error

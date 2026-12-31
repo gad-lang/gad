@@ -453,3 +453,12 @@ test("a builtin type is a type but where a name is", () => {
     expect(tokenize(line).some((t) => t.text.includes(name) && t.scopes.includes("support.type.gad"))).toBe(false);
   }
 });
+
+test("the items `*Parent` and `**Expr` of an enum", () => {
+  const line = "enum C { *A; c; **{k: {value: 21, meta: {label: \"L\"}}} }";
+  expect(scopesOf(line, "enum")).toContain("keyword.control.gad");
+  expect(scopesOf(line, "*")).toContain("keyword.operator.gad");
+  expect(scopesOf(line, "**")).toContain("keyword.operator.gad");
+  expect(scopesOf(line, "21")).toContain("constant.numeric.gad");
+  expect(scopesOf(line, "L")).toContain("string.quoted.double.gad");
+});

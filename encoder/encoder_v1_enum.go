@@ -1,16 +1,30 @@
 package encoder
 
-import "github.com/gad-lang/gad"
+import (
+	"fmt"
+
+	"github.com/gad-lang/gad"
+)
 
 // Enum is serialized as its module index (resolved against the bytecode's
 // modules on decode, like CompiledFunction), its name, and its values in
 // declaration order — each a name plus the underlying int/uint object —; then,
-// only when there is any, its metadata and its members', its parents (whole:
-// the one of its declaration is read once, so a parent is the module's enum it
-// was) and where its numbering ends.
+// only when there is any, its metadata and its members', its parents
+// and where its numbering ends. An enum written before is a reference to it
+// (enumRef): a parent stays the module's enum it is, written once.
 func init() {
 	EnumV1.Encode = func(ctx *WriteContext, o any) (err error) {
 		e := o.(*gad.Enum)
+
+		if i, ok := ctx.enums[e]; ok {
+			if err = ctx.WriteByte(enumRef); err != nil {
+				return
+			}
+			if err = writeInt(ctx, i); err != nil {
+				return
+			}
+			return ctx.WriteByte(FieldEOF)
+		}
 
 		if m := e.GetModule(); m != nil {
 			if err = ctx.WriteByte(0); err != nil {
@@ -93,14 +107,12 @@ func init() {
 				return
 			}
 		}
-		if e.Decl != 0 {
-			if err = ctx.WriteByte(7); err != nil {
-				return
-			}
-			if err = writeInt(ctx, e.Decl); err != nil {
-				return
-			}
+
+		// numbered once whole, as the reader does: its parents before it
+		if ctx.enums == nil {
+			ctx.enums = map[*gad.Enum]int{}
 		}
+		ctx.enums[e] = len(ctx.enums)
 
 		return ctx.WriteByte(FieldEOF)
 	}
@@ -116,7 +128,7 @@ func init() {
 			metas   = map[int]gad.KeyValueArray{}
 			parents []*gad.Enum
 			tail    gad.EnumTail
-			decl    int
+			ref     *gad.Enum
 		)
 
 		err = DecodeFields(ctx, func(field uint8) (err error) {
@@ -172,8 +184,15 @@ func init() {
 					return
 				}
 				tail.BitPos, err = readInt(ctx)
-			case 7:
-				decl, err = readInt(ctx)
+			case enumRef:
+				var i int
+				if i, err = readInt(ctx); err != nil {
+					return
+				}
+				if i < 0 || i >= len(ctx.enums) {
+					return fmt.Errorf("decode error: enum %d of %d", i, len(ctx.enums))
+				}
+				ref = ctx.enums[i]
 			}
 			return
 		})
@@ -181,28 +200,20 @@ func init() {
 			return
 		}
 
-		key := enumKey{module: module, decl: decl}
-		if e := ctx.enums[key]; e != nil && decl != 0 {
-			return e, nil
+		if ref != nil {
+			return ref, nil
 		}
 		e := gad.NewEnum(name, module)
 		for i, vn := range names {
 			e.AddValue(vn, vals[i])
 			e.Values[vn].Meta = metas[i]
 		}
-		e.Meta, e.Parents, e.Tail, e.Decl = meta, parents, tail, decl
-		if decl != 0 {
-			if ctx.enums == nil {
-				ctx.enums = map[enumKey]*gad.Enum{}
-			}
-			ctx.enums[key] = e
-		}
+		e.Meta, e.Parents, e.Tail = meta, parents, tail
+		ctx.enums = append(ctx.enums, e)
 		return e, nil
 	}
 }
 
-// enumKey is the declaration of an enum: its module and position.
-type enumKey struct {
-	module *gad.ModuleSpec
-	decl   int
-}
+// enumRef is the field of an enum written before: its number, in the order the
+// enums end.
+const enumRef = 7

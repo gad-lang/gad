@@ -3,6 +3,7 @@ package encoder_test
 import (
 	"bytes"
 	"context"
+	gofmt "fmt"
 	"io"
 	"os"
 	"testing"
@@ -220,6 +221,26 @@ func TestEnumParentsBytecodeRoundtrip(t *testing.T) {
 	got, err = NewVM(gotBc).Run(nil)
 	require.NoError(t, err)
 	require.Equal(t, want, got)
+}
+
+// Each enum is written once: a chain of enums, each with the two before as its
+// parents, does not double at each one.
+func TestEnumParentsBytecodeSize(t *testing.T) {
+	src := "enum E0 { a }\nenum E1 { *E0; b1 }\n"
+	for i := 2; i < 40; i++ {
+		src += gofmt.Sprintf("enum E%d { *E%d; *E%d; b%d = %d }\n", i, i-1, i-2, i, i+1)
+	}
+	bc, err := Compile([]byte(src+"return E39.@parents[0] == E38"), gad.CompilerOptions{})
+	require.NoError(t, err)
+	var buf bytes.Buffer
+	ms, err := EncodeBytecodeTo(NewWriteContext(context.Background(), NewWriter(&buf)), bc)
+	require.NoError(t, err)
+	require.Less(t, buf.Len(), 200_000)
+	gotBc, err := DecodeBytecodeFrom(NewReadContext(NewReader(bytes.NewReader(buf.Bytes())), ReadContextWithModules(ms)))
+	require.NoError(t, err)
+	got, err := NewVM(gotBc).Run(nil)
+	require.NoError(t, err)
+	require.Equal(t, gad.True, got)
 }
 
 func TestMetaTypeBytecodeRoundtrip(t *testing.T) {

@@ -55,6 +55,19 @@ func TestEnumParent(t *testing.T) {
 		Array{Uint(3), Int(12), True, False})
 }
 
+// An array of parents that has itself is an error, not a stack that never ends;
+// enums written in one another, each compiled once; a parent twice is one.
+func TestEnumParentsBounded(t *testing.T) {
+	expectErrHas(t, `a := [nil]; a[0] = a; enum C { *a }; return C`, nil, `arrays more than 64 deep`)
+	src := `enum { x }`
+	for range 40 {
+		src = `enum { *(` + src + `) }`
+	}
+	testExpectRun(t, `enum C { *(`+src+`); y }; return C.@values`, nil, Array{Uint(1), Uint(2)})
+	testExpectRun(t, `enum A { a }; enum C { *A; b; *A; *[A, A]; c = 5 }; return [C.@names, len(C.@parents)]`,
+		nil, Array{Array{Str("a"), Str("b"), Str("c")}, Int(1)})
+}
+
 // `**Expr` gives members: a dict by their values, a key-value array in its
 // order, each a value, a spec with metadata, or — in an array — the next one.
 func TestEnumGivenMembers(t *testing.T) {

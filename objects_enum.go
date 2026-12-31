@@ -30,10 +30,6 @@ type Enum struct {
 	Parents []*Enum
 	// Tail is where its numbering ends (EnumTail).
 	Tail EnumTail
-	// Decl tells an enum of a compiled module from the others: the position of
-	// its declaration, 0 for one built otherwise. The bytecode keeps the enum
-	// and the parent it is of another the same one by it.
-	Decl int
 	// order are the members in declaration order.
 	order []*EnumValue
 }

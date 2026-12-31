@@ -3,6 +3,7 @@ package gad
 import (
 	"fmt"
 	"math/bits"
+	"slices"
 	"sort"
 	"strings"
 
@@ -147,7 +148,7 @@ func (b *enumBuilder) add(s enumStep) error {
 	b.step++
 	switch s.kind {
 	case enumStepParent:
-		return b.addParents(s, s.from)
+		return b.addParents(s, s.from, 0)
 	case enumStepSpread:
 		return b.addItems(s)
 	}
@@ -265,16 +266,24 @@ func (o enumOrigin) where() string {
 	return " (" + o.src + ")"
 }
 
-// addParents adds the members of `*Parent`: an enum, or an array of them.
-func (b *enumBuilder) addParents(s enumStep, from Object) error {
+// enumParentsDepth is how deep the arrays of a `*Parent` may be: one that has
+// itself never ends.
+const enumParentsDepth = 64
+
+// addParents adds the members of `*Parent`: an enum, or an array of them,
+// depth arrays in.
+func (b *enumBuilder) addParents(s enumStep, from Object, depth int) error {
 	switch p := from.(type) {
 	case *Enum:
 		return b.addParent(s, p)
 	case Array:
+		if depth == enumParentsDepth {
+			return b.errorf("%s: arrays more than %d deep", s.src, enumParentsDepth)
+		}
 		for _, v := range p {
 			// each a parent of its own: two of a list may not share a value
 			b.step++
-			if err := b.addParents(s, v); err != nil {
+			if err := b.addParents(s, v, depth+1); err != nil {
 				return err
 			}
 		}
@@ -287,6 +296,10 @@ func (b *enumBuilder) addParent(s enumStep, p *Enum) error {
 	src := s.src
 	if p.EnumName != "" {
 		src = "*" + p.EnumName
+	}
+	if slices.Contains(b.enum.Parents, p) {
+		b.follows(p)
+		return nil // its members are in
 	}
 	// a parent only once its members are in: until then a name of the body is
 	// not one inherited from it (root)
@@ -304,12 +317,17 @@ func (b *enumBuilder) addParent(s enumStep, p *Enum) error {
 		}
 		b.skipBit(n)
 	}
+	b.follows(p)
+	return nil
+}
+
+// follows makes the next value go on from where p ends.
+func (b *enumBuilder) follows(p *Enum) {
 	if t := p.tail(); t.Set {
 		t.Bit = t.Bit || b.tail.Bit
 		t.BitPos = max(t.BitPos, b.tail.BitPos)
 		b.tail = t
 	}
-	return nil
 }
 
 // root is the member e was inherited from, as the enum that declares it has
