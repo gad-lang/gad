@@ -123,6 +123,7 @@ type enumBuilder struct {
 	origins map[string]enumOrigin
 	byValue map[enumNum][]enumOrigin
 	step    int
+	parents int // the items of the arrays of parents (enumParentsMax)
 }
 
 func newEnumBuilder(enum *Enum) *enumBuilder {
@@ -148,7 +149,7 @@ func (b *enumBuilder) add(s enumStep) error {
 	b.step++
 	switch s.kind {
 	case enumStepParent:
-		return b.addParents(s, s.from, 0)
+		return b.addParents(s, s.from)
 	case enumStepSpread:
 		return b.addItems(s)
 	}
@@ -266,24 +267,23 @@ func (o enumOrigin) where() string {
 	return " (" + o.src + ")"
 }
 
-// enumParentsDepth is how deep the arrays of a `*Parent` may be: one that has
-// itself never ends.
-const enumParentsDepth = 64
+// enumParentsMax is how many items the arrays of the `*Parent`s of an enum may
+// have in all, those inside others too: one that has itself never ends.
+const enumParentsMax = 10_000
 
-// addParents adds the members of `*Parent`: an enum, or an array of them,
-// depth arrays in.
-func (b *enumBuilder) addParents(s enumStep, from Object, depth int) error {
+// addParents adds the members of `*Parent`: an enum, or an array of them.
+func (b *enumBuilder) addParents(s enumStep, from Object) error {
 	switch p := from.(type) {
 	case *Enum:
 		return b.addParent(s, p)
 	case Array:
-		if depth == enumParentsDepth {
-			return b.errorf("%s: arrays more than %d deep", s.src, enumParentsDepth)
-		}
 		for _, v := range p {
 			// each a parent of its own: two of a list may not share a value
 			b.step++
-			if err := b.addParents(s, v, depth+1); err != nil {
+			if b.parents++; b.parents > enumParentsMax {
+				return b.errorf("%s: more than %d parents (an array that has itself?)", s.src, enumParentsMax)
+			}
+			if err := b.addParents(s, v); err != nil {
 				return err
 			}
 		}

@@ -58,7 +58,8 @@ func TestEnumParent(t *testing.T) {
 // An array of parents that has itself is an error, not a stack that never ends;
 // enums written in one another, each compiled once; a parent twice is one.
 func TestEnumParentsBounded(t *testing.T) {
-	expectErrHas(t, `a := [nil]; a[0] = a; enum C { *a }; return C`, nil, `arrays more than 64 deep`)
+	expectErrHas(t, `a := [nil]; a[0] = a; enum C { *a }; return C`, nil, `more than 10000 parents`)
+	expectErrHas(t, `a := [nil, nil]; a[0] = a; a[1] = a; enum C { *a }; return C`, nil, `more than 10000 parents`)
 	src := `enum { x }`
 	for range 40 {
 		src = `enum { *(` + src + `) }`
