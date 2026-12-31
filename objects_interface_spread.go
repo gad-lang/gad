@@ -11,16 +11,17 @@ import (
 //
 //   - `fields`: a name to its type, a list of types, nil (untyped), or a spec
 //     `(; types=[…], nullable=true, meta=(; …))`;
-//   - `methods`: a name to a func header `<(…) <…>>`, or a list of them (its
-//     overloads);
+//   - `methods`: a name to a func header `<(…) <…>>`, a list of them (its
+//     overloads), or a spec `(; headers=[<…>], meta=(; …))`;
 //   - `props`: a name to a type (or a list of them: `prop name T`, a getter and
 //     a setter of it), a func header (the getter), or a spec `(; get=<…>,
 //     set=[<…>], meta=(; …))`;
 //   - `funcs`: a name to the context function (required to exist), or a spec
 //     `(; fn=…, headers=[<(… @self)>])` (its signatures checked).
 //
-// A dict gives its members in the order of their names; a key-value array, in
-// its own. A nil spread adds nothing.
+// A spec is a key-value array or a dict, its `meta` too. A dict gives its
+// members in the order of their names; a key-value array, in its own. A nil
+// spread adds nothing.
 func InterfaceSpreadFunc(c Call) (Object, error) {
 	if err := c.Args.CheckMinLen(1); err != nil {
 		return nil, err
@@ -132,9 +133,8 @@ func (i *Interface) spreadField(name string, v Object) error {
 	f := &InterfaceField{Iface: i, Name: name}
 	switch t := v.(type) {
 	case *NilType:
-	case KeyValueArray:
-		t = t.Normalized() // its resets applied (one built in Go may hold them)
-		for _, kv := range t {
+	case KeyValueArray, Dict:
+		for _, kv := range spreadItems(t) {
 			switch kv.K.ToString() {
 			case "types":
 				types, err := i.spreadTypes("field "+name, kv.V)
@@ -145,7 +145,11 @@ func (i *Interface) spreadField(name string, v Object) error {
 			case "nullable":
 				f.Nullable = !kv.V.IsFalsy()
 			case "meta":
-				f.Meta, _ = kv.V.(KeyValueArray)
+				meta, err := i.spreadMeta("field "+name, kv.V)
+				if err != nil {
+					return err
+				}
+				f.Meta = meta
 			case "default":
 				f.Default = kv.V
 			default:
@@ -182,12 +186,41 @@ func (i *Interface) spreadHeaders(what string, v Object) ([]*FuncHeaderObject, e
 	return nil, i.spreadErr("%s: a func header or a list of them, not %s", what, v.Type().Name())
 }
 
-func (i *Interface) spreadMethod(name string, v Object) error {
-	headers, err := i.spreadHeaders("method "+name, v)
-	if err != nil {
-		return err
+// spreadMeta reads the metadata a spec gives a member (specMeta).
+func (i *Interface) spreadMeta(what string, v Object) (KeyValueArray, error) {
+	meta, ok := specMeta(v)
+	if !ok {
+		return nil, i.spreadErr("%s: meta is a dict or a key-value array, not %s", what, v.Type().Name())
 	}
-	i.Methods = append(i.Methods, &InterfaceMethod{Iface: i, Name: name, Headers: headers})
+	return meta, nil
+}
+
+func (i *Interface) spreadMethod(name string, v Object) (err error) {
+	m := &InterfaceMethod{Iface: i, Name: name}
+	switch v.(type) {
+	case KeyValueArray, Dict:
+		for _, kv := range spreadItems(v) {
+			switch kv.K.ToString() {
+			case "headers":
+				m.Headers, err = i.spreadHeaders("method "+name, kv.V)
+			case "meta":
+				m.Meta, err = i.spreadMeta("method "+name, kv.V)
+			default:
+				err = i.spreadErr("method %s: no %q in its spec (headers, meta)", name, kv.K.ToString())
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if len(m.Headers) == 0 {
+			return i.spreadErr("method %s: no headers in its spec", name)
+		}
+	default:
+		if m.Headers, err = i.spreadHeaders("method "+name, v); err != nil {
+			return err
+		}
+	}
+	i.Methods = append(i.Methods, m)
 	return nil
 }
 
@@ -196,9 +229,8 @@ func (i *Interface) spreadProp(name string, v Object) error {
 	switch t := v.(type) {
 	case *FuncHeaderObject:
 		p.Getter = t
-	case KeyValueArray:
-		t = t.Normalized() // its resets applied (one built in Go may hold them)
-		for _, kv := range t {
+	case KeyValueArray, Dict:
+		for _, kv := range spreadItems(t) {
 			switch kv.K.ToString() {
 			case "get":
 				h, ok := kv.V.(*FuncHeaderObject)
@@ -213,7 +245,11 @@ func (i *Interface) spreadProp(name string, v Object) error {
 				}
 				p.Setters = hs
 			case "meta":
-				p.Meta, _ = kv.V.(KeyValueArray)
+				meta, err := i.spreadMeta("prop "+name, kv.V)
+				if err != nil {
+					return err
+				}
+				p.Meta = meta
 			default:
 				return i.spreadErr("prop %s: no %q in its spec (get, set, meta)", name, kv.K.ToString())
 			}
@@ -238,9 +274,8 @@ func (i *Interface) spreadProp(name string, v Object) error {
 func (i *Interface) spreadFunc(name string, v Object) error {
 	cf := &InterfaceContextFunc{FnName: name}
 	switch t := v.(type) {
-	case KeyValueArray:
-		t = t.Normalized() // its resets applied (one built in Go may hold them)
-		for _, kv := range t {
+	case KeyValueArray, Dict:
+		for _, kv := range spreadItems(t) {
 			switch kv.K.ToString() {
 			case "fn":
 				fn, ok := kv.V.(CallerObject)

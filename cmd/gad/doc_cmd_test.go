@@ -329,6 +329,7 @@ func TestGenerateDocTypeMembers(t *testing.T) {
 		"}\n" +
 		"/** Color choices. **/\n" +
 		"enum Color { Red = 1; Green = 2 }\n" +
+		"/** More. **/\nenum More { *Color; Blue; **{Gray: 9} }\n" +
 		"/** Something that can greet. **/\n" +
 		"interface Greeter { name str; greet() <str> }\n"
 
@@ -348,6 +349,10 @@ func TestGenerateDocTypeMembers(t *testing.T) {
 	require.Contains(t, md, "### enum **Color**")
 	require.Contains(t, md, "**Variants**")
 	require.Contains(t, md, "```gad\nRed = 1\n```")
+
+	// what gives its members, where it is.
+	require.Contains(t, md, "```gad\n*Color\n```")
+	require.Contains(t, md, "```gad\n**{ Gray: 9 }\n```")
 
 	// interface appears and lists its required members.
 	require.Contains(t, md, "### interface **Greeter**")

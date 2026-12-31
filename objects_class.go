@@ -1246,7 +1246,7 @@ func (t *Class) CallAddProperties(call Call) (err error) {
 	var (
 		items = &Arg{
 			Name:          "items",
-			TypeAssertion: TypeAssertionFromTypes(TDict),
+			TypeAssertion: TypeAssertionFromTypes(TDict, TKeyValueArray),
 		}
 	)
 
@@ -1254,10 +1254,15 @@ func (t *Class) CallAddProperties(call Call) (err error) {
 		return
 	}
 
-	for name, value := range items.Value.(Dict) {
+	for _, kv := range spreadItems(items.Value) {
+		name, value := kv.K.ToString(), kv.V
 		switch v := value.(type) {
 		case *Func:
 			if _, err = t.CallAddProperty(Call{VM: call.VM, Args: Args{{Str(name), v}}}); err != nil {
+				return
+			}
+		case Dict, KeyValueArray:
+			if err = t.addPropertySpec(call.VM, name, spreadItems(v)); err != nil {
 				return
 			}
 		default:
@@ -1266,6 +1271,58 @@ func (t *Class) CallAddProperties(call Call) (err error) {
 	}
 
 	return
+}
+
+// addPropertySpec adds the property name a `**Expr` gives by a spec
+// `{get, set, meta}`: its getter, its setter (or a list of them, by type) and
+// its metadata.
+func (t *Class) addPropertySpec(vm *VM, name string, spec KeyValueArray) error {
+	if _, ok := t.propertiesMap[name]; ok {
+		return ErrClassPropertyRegister.NewErrorf("property %s already exists", name)
+	}
+	p := NewClassProperty(t, name)
+	add := func(key string, params int, h Object) error {
+		fn, ok := h.(CallerObject)
+		if !ok || !IsFunction(fn) {
+			return ErrType.NewError(fmt.Sprintf("prop %q: %s is a function, not %s", name, key, h.Type().Name()))
+		}
+		return SplitCaller(vm, fn, func(co CallerObject, types ParamsTypes) error {
+			if len(types) != params {
+				return ErrClassPropertyRegister.NewErrorf("prop %q: %s takes %d parameter(s), not %d", name, key, params, len(types))
+			}
+			return p.AddMethodByTypes(vm, types, co, false, nil)
+		})
+	}
+	for _, kv := range spec {
+		switch key := kv.K.ToString(); key {
+		case "get":
+			if err := add(key, 1, kv.V); err != nil {
+				return err
+			}
+		case "set":
+			setters, ok := kv.V.(Array)
+			if !ok {
+				setters = Array{kv.V}
+			}
+			for _, s := range setters {
+				if err := add(key, 2, s); err != nil {
+					return err
+				}
+			}
+		case "meta":
+			var ok bool
+			if p.f.Meta, ok = specMeta(kv.V); !ok {
+				return ErrType.NewError(fmt.Sprintf("prop %q: meta is a dict or a key-value array, not %s", name, kv.V.Type().Name()))
+			}
+		default:
+			return ErrType.NewError(fmt.Sprintf("prop %q: no %q in its spec (get, set, meta)", name, key))
+		}
+	}
+	if !p.f.HasCallerMethods() {
+		return ErrClassPropertyRegister.NewErrorf("prop %q: no get and no set in its spec", name)
+	}
+	t.propertiesMap[name] = p
+	return nil
 }
 
 func (t *Class) CallAddProperty(c Call) (ret Object, err error) {
@@ -1455,8 +1512,16 @@ func (t *Class) CallAddMethods(call Call) (err error) {
 
 	for _, value := range elements {
 		name := value.K.ToString()
-		switch v := value.V.(type) {
+		spec := value.V
+		if kva, ok := spec.(KeyValueArray); ok {
+			spec = kva.Normalized().ToDict() // `(; handlers=…, meta=(; …))`
+		}
+		switch v := spec.(type) {
 		case Dict:
+			meta, ok := specMeta(v["meta"])
+			if !ok {
+				return ErrType.NewError(fmt.Sprintf("method %q: meta is a dict or a key-value array, not %s", name, v["meta"].Type().Name()))
+			}
 			handlers := v["handlers"]
 			override := Flag(ObjectOrNil(v["override"]).IsFalsy())
 			if IsNil(handlers) {
@@ -1464,6 +1529,13 @@ func (t *Class) CallAddMethods(call Call) (err error) {
 			}
 			if _, err = t.AddMethodIndex(Call{VM: call.VM, Args: Args{{value.K, handlers}}, NamedArgs: *Dict{"override": override}.ToNamedArgs()}); err != nil {
 				return
+			}
+			if meta != nil {
+				if p := t.propertiesMap[name]; p != nil {
+					p.f.Meta = meta
+				} else {
+					t.methodsMap[name].f.Meta = meta
+				}
 			}
 		case Array:
 			if _, err = t.AddMethodIndex(Call{VM: call.VM, Args: Args{{value.K, v}}}); err != nil {
@@ -1517,7 +1589,10 @@ func (t *Class) CallAddFields(call Call) (err error) {
 			for _, kv := range tv {
 				switch kv.K.ToString() {
 				case "meta":
-					f.Meta, _ = kv.V.(KeyValueArray)
+					var ok bool
+					if f.Meta, ok = specMeta(kv.V); !ok {
+						return ErrType.NewError(fmt.Sprintf("field %q: meta is a dict or a key-value array, not %s", f.Name, kv.V.Type().Name()))
+					}
 				case "default":
 					if _, isFlag := kv.V.(Flag); !isFlag && kv.V != Nil {
 						f.Value = kv.V
@@ -1573,7 +1648,8 @@ func fieldItems(o Object) KeyValueArray {
 // addSpread adds the members a `**Expr` class body item gives: EXPR is a dict
 // (or a key-value array) of `fields` (as the declared ones are given — a name
 // to a default, or to a spec `(; types=[…], nullable=true, meta=(; …),
-// default=…)`), `methods` and `props`.
+// default=…)`), `methods` — a function, or a spec `{handlers, meta}` — and
+// `props` — a function, or a spec `{get, set, meta}`.
 func (t *Class) addSpread(vm *VM, item Object) error {
 	var get func(key string) Object
 	switch v := item.(type) {

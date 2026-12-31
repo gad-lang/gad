@@ -345,11 +345,11 @@ to a dict (or a key-value array) of:
 | Key | Holds |
 | --- | --- |
 | `fields` | a name to its type, a list of types, nil (untyped), or a spec `(; types=[…], nullable=true, meta=(; …))` |
-| `methods` | a name to a func header `<(…) <…>>`, or a list of them (its overloads) |
+| `methods` | a name to a func header `<(…) <…>>`, a list of them (its overloads), or a spec `(; headers=[<…>], meta=(; …))` |
 | `props` | a name to a type (`prop name T`: a getter and a setter of it), a func header (the getter), or a spec `(; get=<…>, set=[<…>], meta=(; …))` |
 | `funcs` | a name to the context function (required to exist), or a spec `(; fn=…, headers=[<(… @self)>])` |
 
-In a dict the members come in the order of their names; in a key-value array,
+A spec is a key-value array or a dict, and so is its `meta`. In a dict the members come in the order of their names; in a key-value array,
 in its own. A header written in a spread may name the interface `@self`, as one
 in `funcs { … }` does. A `nil` spread adds nothing; an interface written as a
 type (a field's `x interface { … }`) is a constant, and takes none.
@@ -387,6 +387,22 @@ rejects := func(f) { try { f(); return false } catch { return true } }
     rejects(() => ({name: "x"}) :: Shape),   // no area, no label
 ]
 = ["Square", true]
+```
+
+```gad
+interface Column {
+    **{
+        fields: {title: {types: [str], meta: {label: "Title"}}},
+        methods: {render: {headers: <(row any) <str>>, meta: {help: "a cell"}}},
+        props: {width: {get: <() <int>>, meta: {unit: "px"}}},
+    }
+}
+[
+    str(Column.fields[0].@meta),
+    str(Column.methods[0].@meta),
+    str(Column.props[0].@meta),
+]
+= ["(;label=\"Title\")", "(;help=\"a cell\")", "(;unit=\"px\")"]
 ```
 
 ## Flattening (`iface.@flat`)
@@ -765,6 +781,22 @@ example iface_spread {
         names,
     ]
     = [true, ["default", "en", "pt"]]
+}
+
+example iface_spread_meta {
+    interface Column {
+        **{
+            fields: {title: {types: [str], meta: {label: "Title"}}},
+            methods: {render: {headers: <(row any) <str>>, meta: {help: "a cell"}}},
+            props: {width: {get: <() <int>>, meta: {unit: "px"}}},
+        }
+    }
+    [
+        str(Column.fields[0].@meta),
+        str(Column.methods[0].@meta),
+        str(Column.props[0].@meta),
+    ]
+    = ["(;label=\"Title\")", "(;help=\"a cell\")", "(;unit=\"px\")"]
 }
 
 example iface_spread_members {

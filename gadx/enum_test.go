@@ -57,6 +57,19 @@ func TestEnumDeclarations(t *testing.T) {
 			want: "Read=1;Write=2;Exec=10;",
 		},
 		{
+			name: "members of another enum and of an expression",
+			src: "@enum Perm (Read, Write)\n" +
+				"@enum Staff (\n\t*Perm\n\t**{Audit: {value: 20, meta: {label: \"A\"}}}\n\tApprove\n)\n" +
+				"@main\n\t@for name, v in Staff\n\t\t| {=name}={=v.value};\n\t| {=Staff.Audit.@meta}\n",
+			want: "Read=1;Write=2;Audit=20;Approve=21;(;label=&#34;A&#34;)",
+		},
+		{
+			name: "a comment after the last field",
+			src: "@enum Color (\n\tRed // 1\n\tGreen // 2\n)\n" +
+				"@main\n\t| {=Color.Green.value}\n",
+			want: "2",
+		},
+		{
 			name: "enum scoped inside a component",
 			src: "@comp badge(level)\n" +
 				"\t@enum Level (info, warn, err)\n" +

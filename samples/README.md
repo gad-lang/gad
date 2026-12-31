@@ -59,7 +59,7 @@ layout settings are stored in [`.gad/gad.yaml`](.gad/gad.yaml).
 | `doc_comments.gad`         | doc comments and `>>>` examples                    |
 | `unary_operators.gad`      | unary `!` `-` `+` `^` `++` `--` and `gad.unOp`   |
 | `with.gad`                 | the `with` context manager (statement + expression) |
-| `enum.gad`                 | the `enum` keyword: values, signs, bit flags, members |
+| `enum.gad`                 | the `enum` keyword: values, signs, bit flags, members; `*Parent` and `**Expr` (given members, metadata) |
 | `heredocs.gad`             | heredocs `"""…"""` / `` ```…``` `` and template heredocs |
 | `key_value_array.gad`      | `keyValue` / `keyValueArray` (`(;…)`): flags, funcs, typed keys |
 | `template_example.gadt`            | `.gadt` template mode: `{% %}`/`{%= %}` tags, trim markers |

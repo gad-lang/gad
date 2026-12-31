@@ -95,6 +95,61 @@ no member is refused, saying so. Comparing is not converting: `Perm.Read ==
 See [typed values](typed_values.gad).
 
 @snippet convert
+
+## Made of other enums (`*Parent`)
+
+An item `*Parent` gives the enum the members of another, with their values and
+metadata, in its place. There may be several, anywhere in the body, and one may
+be an array of enums (`*[A, B]`). A field after it goes on from the **last**
+member of the parent — not the greatest —, its sign, its type and `bit` too:
+
+@snippet parents
+
+A member is of the enum that has it: `Staff.Read` is no `Basic.Read`, though its
+value is the same. `Enum.@parents` lists the parents. The same member reached by
+two parents comes once:
+
+@snippet parents_diamond
+
+## Members given by an expression (`**Expr`)
+
+An item `**Expr` gives the members EXPR evaluates to: a **dict** or a
+**key-value array** `(; …)` of a name to
+
+| Item | in a dict | in `(; …)` |
+| --- | --- | --- |
+| an `int` or a `uint` | its value | its value |
+| `{value: 2, meta: {…}}` | its value and its metadata | the same |
+| `{meta: {…}}` | an error: no value | the next value, and its metadata |
+| the name alone | — | the next value |
+
+A dict has no order of its own: it gives its members by their values, then by
+their names. A key-value array gives them in its order, so it is the one that
+may leave a value to be the next. `nil` gives none.
+
+@snippet given
+
+The metadata is a dict (read by its keys, sorted) or a key-value array (in its
+order), as a member's `[k=v]` block is — `Enum.Item.@meta`:
+
+@snippet given_meta
+
+## No conflicts
+
+A name twice is an error. So is a value twice when an inherited or a given
+member has it — two parents both numbered from 1 do not go together: start one
+of them elsewhere (`x = 10`). A field that **writes** its value may repeat one:
+it is an alias.
+
+@snippet conflicts
+
+## Known at compile time, or where it is declared
+
+An enum is a constant while its parents are enums of the module and what `**`
+gives is written there. Another expression, or an imported enum, builds it
+where it is declared: in a function, a new enum each time.
+
+@snippet built
 ***/
 
 example define {
@@ -277,6 +332,87 @@ example convert {
     [("A" :> State) == State.A, (2 :> State).name, typeName(Job().state),
         j.state == State.B, s == State.B, refused, State.A == "A"]
     = [true, "B", "State", true, true, "refused", false]
+}
+
+example parents {
+    enum Basic { Read, Write }
+    enum Extra { Export = 10, Import }
+    enum Staff {
+        *Basic      // Read = 1, Write = 2
+        Delete      // 3: follows the last of Basic
+        *Extra      // Export = 10, Import = 11
+        Audit       // 12
+    }
+    [
+        [[m.@name, int(m.@value)] for m in Staff.@items],
+        [p.@name for p in Staff.@parents],
+        Staff.Read == Basic.Read,
+        Staff.Read.@value == Basic.Read.@value,
+    ]
+    = [
+        [["Read", 1], ["Write", 2], ["Delete", 3], ["Export", 10], ["Import", 11], ["Audit", 12]],
+        ["Basic", "Extra"],
+        false,
+        true,
+    ]
+}
+
+example parents_diamond {
+    enum Base { a; b }
+    enum Left { *Base; c }
+    enum Right { *Base; d = 9 }
+    enum Both { *Left; *Right; e }
+    str(Both.@pairs)
+    = "(;a=1u, b=2u, c=3u, d=9, e=10)"
+}
+
+example given {
+    plugins := () => (; csv, pdf, xml=40, json)   // the names alone: the next values
+    enum Format {
+        text
+        **{html: 20, md: 21}
+        **plugins()
+        other
+    }
+    str(Format.@pairs)
+    = "(;text=1u, html=20, md=21, csv=22, pdf=23, xml=40, json=41, other=42)"
+}
+
+example given_meta {
+    enum Color {
+        **{red: {value: 1, meta: {hex: "f00"}}, green: 2}
+        **(; blue={meta: {hex: "00f"}})
+    }
+    [[m.@name, m.@value, str(m.@meta)] for m in Color.@items]
+    = [["red", 1, "(;hex=\"f00\")"], ["green", 2, "(;)"], ["blue", 3, "(;hex=\"00f\")"]]
+}
+
+example conflicts {
+    enum A { a; b }
+    enum B { c; d }                  // c = 1, d = 2: the values of a and b
+    message := (f) => { try { f(); "none" } catch e { e.unwrap.message } }
+    enum Aliased { *A; first = 1; last = b }   // written: aliases
+    [
+        message(() => { enum C { *[A, B]; **((x) => x)(nil) } }),
+        message(() => { enum C { *A; **((x) => x)({b: 9}) } }),
+        str(Aliased.@pairs),
+    ]
+    = [
+        "enum C: value 1 of \"c\" (*B) is already \"a\" (*A)",
+        "enum C: \"b\" (**((x) => x)({ b: 9 })) is already a member (*A)",
+        "(;a=1u, b=2u, first=1, last=2u)",
+    ]
+}
+
+example built {
+    enum Fixed { a; b }
+    extend := func(parent, more) {
+        enum E { *parent; **more; z }
+        return E
+    }
+    One := extend(Fixed, {c: 7})
+    [One.z.@value, One.@names, One == extend(Fixed, {c: 7})]
+    = [8, ["a", "b", "c", "z"], false]
 }
 
 return Perm.Delete.value

@@ -361,6 +361,11 @@ const (
 	// another: a NewValue, made a value of the type it is given to
 	// (NewValueFunc).
 	BuiltinNewValue
+	// BuiltinEnumBuild is `:enumBuild(enum, recipe, value…)`, what an enum
+	// with a `*Parent` or a `**Expr` not known at compile time compiles to
+	// (EnumBuildFunc). Appended after every earlier builtin, so existing
+	// builtin indexes do not shift.
+	BuiltinEnumBuild
 
 	BuiltinEnd_
 )
@@ -471,6 +476,7 @@ var BuiltinsMap = map[string]BuiltinType{
 
 	":makeArray":     BuiltinMakeArray,
 	":typedValue":    BuiltinTypedValue,
+	":enumBuild":     BuiltinEnumBuild,
 	":newValue":      BuiltinNewValue,
 	":makeArrayRest": BuiltinMakeArrayRest,
 	"cap":            BuiltinCap,
@@ -1206,6 +1212,11 @@ var BuiltinObjects = BuiltinObjectsMap{
 	BuiltinTypeCells: &BuiltinFunction{
 		FuncName:              "TypeCells",
 		Value:                 TypeCellsFunc,
+		AcceptMethodsDisabled: true,
+	},
+	BuiltinEnumBuild: &BuiltinFunction{
+		FuncName:              ":enumBuild",
+		Value:                 EnumBuildFunc,
 		AcceptMethodsDisabled: true,
 	},
 	BuiltinTypeUnionSpread: &BuiltinFunction{

@@ -361,7 +361,10 @@ func outlineEnum(sf *source.File, e *node.EnumExpr) OutlineSym {
 	for _, f := range e.Fields {
 		if f.Name != nil {
 			sym.Children = append(sym.Children, leaf(sf, f.Name.Name, "value", f.Name.Pos()))
+			continue
 		}
+		// `*Parent`, `**Expr`: where its members come from
+		sym.Children = append(sym.Children, leaf(sf, f.String(), "value", f.Pos()))
 	}
 	return sym
 }

@@ -195,6 +195,33 @@ func TestEnumBytecodeRoundtrip(t *testing.T) {
 	require.Equal(t, wantRet, gotRet)
 }
 
+// An enum made of others, or built where it is declared, is the same after a
+// round-trip: its parent the enum of the module, its metadata, and where its
+// numbering ends.
+func TestEnumParentsBytecodeRoundtrip(t *testing.T) {
+	src := "[k=1] enum A { bit a; [label=\"B\"] b }\n" +
+		"enum B { *A; c }\n" +
+		"f := func(p) { enum D { *p; [m=2] d; **({e: 64}); g = a | d }; return D }\n" +
+		"D := f(B)\n" +
+		"return [B.@parents[0] == A, D.@parents[0] == B, str(A.@meta), str(B.b.@meta), str(D.b.@meta), str(D.d.@meta), str(D.@pairs)]"
+	bc, err := Compile([]byte(src), gad.CompilerOptions{})
+	require.NoError(t, err)
+	want := gad.Array{gad.True, gad.True, gad.Str("(;k=1)"), gad.Str(`(;label="B")`), gad.Str(`(;label="B")`), gad.Str("(;m=2)"),
+		gad.Str("(;a=1u, b=2u, c=4u, d=8u, e=64, g=9u)")}
+	got, err := NewVM(bc).Run(nil)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+
+	var buf bytes.Buffer
+	ms, err := EncodeBytecodeTo(NewWriteContext(context.Background(), NewWriter(&buf)), bc)
+	require.NoError(t, err)
+	gotBc, err := DecodeBytecodeFrom(NewReadContext(NewReader(bytes.NewReader(buf.Bytes())), ReadContextWithModules(ms)))
+	require.NoError(t, err)
+	got, err = NewVM(gotBc).Run(nil)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+}
+
 func TestMetaTypeBytecodeRoundtrip(t *testing.T) {
 	// A `type<X>` parameter compiles to a MetaType constant carrying X's symbol;
 	// it must survive an encode/decode round-trip and still dispatch on the type

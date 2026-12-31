@@ -3,6 +3,7 @@ package gad
 import (
 	"github.com/gad-lang/gad/parser/ast"
 	"github.com/gad-lang/gad/parser/node"
+	"github.com/gad-lang/gad/token"
 )
 
 // evalMeta evaluates a `[k=v, …]` metadata block to a runtime KeyValueArray at
@@ -101,6 +102,29 @@ func (c *Compiler) metaValue(nd ast.Node, e node.Expr) (Object, error) {
 		return Flag(v.Value), nil
 	case *node.NilLit:
 		return Nil, nil
+	case *node.ParenExpr:
+		return c.metaValue(nd, v.Expr)
+	case *node.UnaryExpr: // `-1`
+		x, err := c.metaValue(nd, v.Expr)
+		if err != nil {
+			return nil, err
+		}
+		switch n := x.(type) {
+		case Int:
+			switch v.Token {
+			case token.Sub:
+				return -n, nil
+			case token.Add:
+				return n, nil
+			}
+		case Float:
+			switch v.Token {
+			case token.Sub:
+				return -n, nil
+			case token.Add:
+				return n, nil
+			}
+		}
 	case *node.KeyValueArrayLit:
 		return c.metaKeyValueArray(nd, v)
 	case *node.ArrayExpr:

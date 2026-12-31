@@ -126,6 +126,9 @@ type (
 		// enums are the symbols an `enum` statement of this compiler bound,
 		// with their enum (enumOf): `Enum.Member` is then a constant.
 		enums map[*Symbol]*Enum
+		// enumBuilt is the enum compileEnumExpr made last, at compile time;
+		// nil when it is built where it is declared.
+		enumBuilt *Enum
 		// warnings collects non-fatal compiler diagnostics. Forks funnel into the
 		// root compiler (see warnf), so the root holds every module's warnings.
 		warnings []*CompilerWarning

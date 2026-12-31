@@ -77,10 +77,33 @@ func (p *Parser) parseEnumBody(enumTok PToken, name node.Expr) *node.EnumExpr {
 	return e
 }
 
-// parseEnumField parses one field: `[bit] [+|-] IDENT [= Expr]`.
+// parseEnumField parses one item: a field `[bit] [+|-] IDENT [= Expr]`, the
+// members of another enum `*Parent`, or the ones given by an expression
+// `**Expr`.
 func (p *Parser) parseEnumField() *node.EnumFieldExpr {
 	p.parseMemberMeta()
 	f := &node.EnumFieldExpr{Doc: p.leadComment, Meta: p.takeMeta()}
+
+	if p.Token.Token == token.Mul || p.Token.Token == token.Pow {
+		spread := p.Token.Token == token.Pow
+		if f.Meta != nil {
+			p.Error(f.Meta.Pos(), "metadata of an enum item goes before a field, not a `*Parent` or `**Expr`")
+			return nil
+		}
+		f.Star = p.Token.Pos
+		p.Next()
+		p.SkipSpace()
+		x := p.ParseExpr()
+		if x == nil {
+			return nil
+		}
+		if spread {
+			f.Spread = x
+		} else {
+			f.Parent = x
+		}
+		return f
+	}
 
 	// `bit` prefix: only when followed by another field token (sign or ident),
 	// so a field may still be named `bit`.

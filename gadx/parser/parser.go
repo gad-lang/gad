@@ -1965,7 +1965,8 @@ func (p *Parser) parseEnum() *gadxnode.EnumStmt {
 		}
 	}
 
-	stmt, err := parseGadFirstStmtAt(prefix+inner+" }", base, false)
+	// the brace on a line of its own: the last field may have a `//` comment
+	stmt, err := parseGadFirstStmtAt(prefix+inner+"\n}", base, false)
 	if err != nil {
 		p.Error(tok.Pos, err.Error())
 		return s

@@ -11,8 +11,8 @@ EXPR is a **dict** (or a key-value array) with any of:
 | Key | Holds |
 | --- | --- |
 | `fields` | the fields, as a declared class gives them: a name to its default, or to a **spec** |
-| `methods` | the methods: an array of named functions, `name(this, …) => …` |
-| `props` | the properties: a dict of name → `func { (this) => … }` (the getter, and setters by type) |
+| `methods` | the methods: an array of named functions, `name(this, …) => …`, or a dict of a name to a function or to a **spec** |
+| `props` | the properties: a dict of a name to `func { (this) => … }` (the getter, and setters by type) or to a **spec** |
 
 A field spec is a key-value array `(; types=[…], nullable=true, meta=(; …),
 default=…)`: the types the field accepts (enforced as a declared field's are),
@@ -69,6 +69,43 @@ class Counter {
 c := Counter(; n = 21)
 [c.twice(), c.label]
 = [42, "counter 21"]
+```
+
+## Metadata
+
+The spec of each kind of member takes its metadata — read as `@meta`, as that of
+a declared one —, a dict (by its keys, sorted) or a key-value array (in its
+order):
+
+| Member | Its spec |
+| --- | --- |
+| a field | `(; types=[…], nullable=true, default=…, meta={…})` — always a key-value array: a **dict** is the default of the field |
+| a method | `{handlers: fn, meta: {…}}` — a function, or an array of them (its overloads) |
+| a property | `{get: fn, set: fn, meta: {…}}` — `set` may be an array, a setter by type |
+
+```gad
+class Item {
+    **{
+        fields: {size: (; types=[int], default=2, meta={label: "Size"})},
+        methods: {twice: {handlers: (this) => this.size * 2, meta: {help: "size, twice"}}},
+        props: {
+            half: {
+                get: (this) => this.size / 2,
+                set: (this, v int) => { this.size = v * 2 },
+                meta: {label: "Half"},
+            },
+        },
+    }
+}
+item := Item()
+item.half = 5
+[
+    item.size, item.twice(), item.half,
+    str(Item.@fields.size.@meta),
+    str(Item.@methods.twice.@meta),
+    str(Item.@props.half.@meta),
+]
+= [10, 20, 5, "(;label=\"Size\")", "(;help=\"size, twice\")", "(;label=\"Half\")"]
 ```
 
 ## Built from what a glob import found
@@ -143,6 +180,31 @@ example spread_methods {
     c := Counter(; n = 21)
     [c.twice(), c.label]
     = [42, "counter 21"]
+}
+
+example spread_meta {
+    class Item {
+        **{
+            fields: {size: (; types=[int], default=2, meta={label: "Size"})},
+            methods: {twice: {handlers: (this) => this.size * 2, meta: {help: "size, twice"}}},
+            props: {
+                half: {
+                    get: (this) => this.size / 2,
+                    set: (this, v int) => { this.size = v * 2 },
+                    meta: {label: "Half"},
+                },
+            },
+        }
+    }
+    item := Item()
+    item.half = 5
+    [
+        item.size, item.twice(), item.half,
+        str(Item.@fields.size.@meta),
+        str(Item.@methods.twice.@meta),
+        str(Item.@props.half.@meta),
+    ]
+    = [10, 20, 5, "(;label=\"Size\")", "(;help=\"size, twice\")", "(;label=\"Half\")"]
 }
 
 example spread_glob {

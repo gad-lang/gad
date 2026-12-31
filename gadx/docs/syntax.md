@@ -695,6 +695,19 @@ sign. Defaulted fields auto-increment from the previous one.
 @enum Signed (-Low, Lower, +High, Higher)                      // -1, -2, 3, 4
 ```
 
+`*Parent` gives the enum the members of another, and `**Expr` those of a dict or
+a `(; …)` — each a value, or a value with metadata:
+
+```gadx
+@enum Perm (Read, Write, Exec = 10, Delete)
+
+@enum Staff (
+    *Perm                                                  // 1, 2, 10, 11
+    **{Audit: {value: 20, meta: {label: "Audits"}}}
+    Approve                                                // 21
+)
+```
+
 Each form compiles to a Gad `enum IDENT { … }` statement, so a member exposes
 `.value`, `.name`, `.index` and its owning enum, the enum is indexable by member
 name (`Perm["Write"]`) and iterable in declaration order. See the Gad

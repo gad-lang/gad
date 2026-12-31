@@ -130,3 +130,11 @@ func TestMemberCompletionTypedArrayThis(t *testing.T) {
 	}
 	require.ElementsMatch(t, []string{"label", "sum"}, labels)
 }
+
+// An enum's completion has the members of its parents and the given ones.
+func TestMemberCompletionEnumItems(t *testing.T) {
+	labels := labelsOf(t, "enum A { one }\nmore := () => ({nine: 9})\nenum B { *A; two; **more() }\nu := B\nx := u.\n")
+	for _, name := range []string{"one", "two", "nine"} {
+		require.Contains(t, labels, name)
+	}
+}

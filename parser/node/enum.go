@@ -10,7 +10,14 @@ import (
 // optional `+`/`-` sign, the field Name (`_` is a placeholder that advances the
 // running value but is not added to the enum) and an optional explicit `= Value`
 // (which may reference earlier fields, e.g. `All = Read | Write`).
+//
+// An item `*Parent` (the members of another enum, or of an array of them) and
+// one `**Expr` (the members EXPR gives) are here too, in their place: Parent or
+// Spread set, and no Name.
 type EnumFieldExpr struct {
+	Star    source.Pos  // position of the `*` / `**` of a Parent / Spread
+	Parent  Expr        // `*Parent`; or nil
+	Spread  Expr        // `**Expr`; or nil
 	Bit     bool        // written with a leading `bit`
 	Sign    token.Token // token.Add, token.Sub, or token.Illegal for none
 	SignPos source.Pos
@@ -25,6 +32,9 @@ type EnumFieldExpr struct {
 func (e *EnumFieldExpr) ExprNode() {}
 
 func (e *EnumFieldExpr) Pos() source.Pos {
+	if e.Name == nil {
+		return e.Star
+	}
 	if e.Bit && e.SignPos.IsValid() {
 		return e.SignPos
 	}
@@ -32,6 +42,12 @@ func (e *EnumFieldExpr) Pos() source.Pos {
 }
 
 func (e *EnumFieldExpr) End() source.Pos {
+	switch {
+	case e.Parent != nil:
+		return e.Parent.End()
+	case e.Spread != nil:
+		return e.Spread.End()
+	}
 	if e.Value != nil {
 		return e.Value.End()
 	}
@@ -43,6 +59,16 @@ func (e *EnumFieldExpr) String() string { return Code(e) }
 func (e *EnumFieldExpr) WriteCode(ctx *CodeWriteContext) {
 	ctx.WriteLeadDoc(e.Doc)
 	writeMeta(ctx, e.Meta)
+	switch {
+	case e.Parent != nil:
+		ctx.WriteString("*")
+		e.Parent.WriteCode(ctx)
+		return
+	case e.Spread != nil:
+		ctx.WriteString("**")
+		e.Spread.WriteCode(ctx)
+		return
+	}
 	if e.Bit {
 		ctx.WriteString("bit ")
 	}

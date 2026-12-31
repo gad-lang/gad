@@ -554,11 +554,12 @@ func memberExprs(group string, members []*node.ClassMemberExpr) []docMember {
 }
 
 // enumMembers collects an enum's variants (skipping the `_` placeholder), each
-// rendered as it appears in source (`Name`, `Name = Value`).
+// rendered as it appears in source (`Name`, `Name = Value`; `*Parent` and
+// `**Expr`, the members of another enum and of an expression).
 func enumMembers(e *node.EnumExpr) []docMember {
 	var ms []docMember
 	for _, f := range e.Fields {
-		if f.Name == nil || f.Name.Name == "_" {
+		if f.Name != nil && f.Name.Name == "_" {
 			continue
 		}
 		ms = append(ms, docMember{group: "Variants", sig: f.String(), doc: docContent(f.Doc)})

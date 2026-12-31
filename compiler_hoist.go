@@ -408,6 +408,19 @@ func (c *Compiler) hoistAssign(it *hoistItem) error {
 	if err := c.hoistNeeds(it.decl, it.plain, it); err != nil {
 		return err
 	}
+	if enum, ok := it.decl.(*node.EnumExpr); ok {
+		// its parents and what gives its members run where it is declared
+		for _, f := range enum.Fields {
+			for _, e := range []node.Expr{f.Parent, f.Spread} {
+				if e == nil {
+					continue
+				}
+				if err := c.hoistNeeds(e, true, it); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	if it.kind == hoistType {
 		// what it extends and the mixins it uses are defined before it
 		for _, p := range it.typ.Parents {

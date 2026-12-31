@@ -103,6 +103,10 @@ type ReadContext struct {
 	Modules        []*gad.ModuleSpec
 	GoModules      GoModules
 	EmbeddedReader io.ReaderAt
+
+	// enums are those read, by their declaration: one that is also a parent
+	// of another is the same.
+	enums map[enumKey]*gad.Enum
 }
 
 type EncodeFunc func(ctx *WriteContext, o any) error

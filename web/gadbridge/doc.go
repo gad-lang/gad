@@ -540,6 +540,14 @@ func fillFromPrelude(sym *DocSymbol, es *gnode.ExportStmt) {
 		sym.Kind = "enum"
 		sym.Meta = gnode.MetaCode(d.Meta)
 		for _, f := range d.Fields {
+			if f.Parent != nil {
+				sym.Members = append(sym.Members, DocMember{Group: "Parents", Signature: f.String(), Ref: f.Parent.String()})
+				continue
+			}
+			if f.Spread != nil {
+				sym.Members = append(sym.Members, DocMember{Group: "Spreads", Signature: "**" + f.Spread.String()})
+				continue
+			}
 			if f.Name == nil || f.Name.Name == "_" {
 				continue
 			}

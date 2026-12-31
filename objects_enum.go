@@ -25,6 +25,17 @@ type Enum struct {
 	Module   *ModuleSpec
 	// Meta is the enum's `[k=v, …]` metadata (or nil); read as `Enum.@meta`.
 	Meta KeyValueArray
+	// Parents are the enums it has the members of (`*Parent`), in their order;
+	// read as `Enum.@parents`.
+	Parents []*Enum
+	// Tail is where its numbering ends (EnumTail).
+	Tail EnumTail
+	// Decl tells an enum of a compiled module from the others: the position of
+	// its declaration, 0 for one built otherwise. The bytecode keeps the enum
+	// and the parent it is of another the same one by it.
+	Decl int
+	// order are the members in declaration order.
+	order []*EnumValue
 }
 
 // NewEnum returns an empty Enum; members are added in order with AddValue.
@@ -61,14 +72,20 @@ func (e *Enum) CanAssign(obj Object) (bool, error) {
 
 // AddValue appends a member with the given name and underlying int/uint value.
 // Its Index is the current member count, so members added in source order keep
-// that order.
+// that order. A name added again has the new value, in its place.
 func (e *Enum) AddValue(name string, value Object) {
-	e.Values[name] = &EnumValue{
+	if m := e.Values[name]; m != nil {
+		m.Value = value
+		return
+	}
+	m := &EnumValue{
 		Enum:  e,
-		Index: len(e.Values),
+		Index: len(e.order),
 		Name:  name,
 		Value: value,
 	}
+	e.Values[name] = m
+	e.order = append(e.order, m)
 }
 
 func (e *Enum) Iterate(_ *VM, na *NamedArgs) Iterator {
@@ -115,7 +132,7 @@ func (e *Enum) Member(v Object) (*EnumValue, bool) {
 			return m, true
 		}
 	}
-	for _, m := range e.Values {
+	for _, m := range e.order { // of two with the value, the first
 		if m.Value != nil && enumValueIs(m.Value, v) {
 			return m, true
 		}
@@ -164,6 +181,7 @@ func (e *Enum) Names() (ret []string) {
 //	@values   Array of the underlying int/uint values
 //	@dict     Dict of name -> value
 //	@pairs    KeyValueArray of {name, value} in declaration order
+//	@parents  Array of the enums it has the members of (`*Parent`)
 func (e *Enum) IndexGet(vm *VM, index Object) (value Object, err error) {
 	key := index.ToString()
 	if value, ok := e.Values[key]; ok {
@@ -218,6 +236,12 @@ func (e *Enum) IndexGet(vm *VM, index Object) (value Object, err error) {
 		ret := make(KeyValueArray, len(names))
 		for i, name := range names {
 			ret[i] = &KeyValue{K: Str(name), V: e.Values[name].Value}
+		}
+		return ret, nil
+	case "@parents":
+		ret := make(Array, len(e.Parents))
+		for i, p := range e.Parents {
+			ret[i] = p
 		}
 		return ret, nil
 	case "@meta":

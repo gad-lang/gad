@@ -137,6 +137,9 @@ func init() {
 	Register[gad.CalendarDateTime](typeCalendarDateTime, versionV1, &CalendarDateTimeV1)
 	Register[gad.TimeOfDay](typeTimeOfDay, versionV1, &TimeOfDayV1)
 	Register[gad.Enum](typeEnum, versionV1, &EnumV1)
+	// the second format has metadata, parents and the end of the numbering,
+	// each a field of its own: the same reader reads both
+	Register[gad.Enum](typeEnum, versionV2, &EnumV1)
 	Register[gad.TypedIdent](typeTypedIdent, versionV1, &TypedIdentV1)
 	Register[gad.FuncHeaderObject](typeFuncHeaderObject, versionV1, &FuncHeaderObjectV1)
 	Register[gad.MethodInterface](typeMethodInterface, versionV1, &MethodInterfaceV1)

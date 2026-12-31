@@ -87,7 +87,7 @@ func TestOutlineExports(t *testing.T) {
 class Link { href str }
 export class default { links []Link; title str }
 export type Links []Link
-export enum Kind { A; B }
+export enum Kind { *Base; A; B; **{C: 9} }
 export func greet(name) => "hi"
 export const Max = 10
 export x = 1
@@ -102,8 +102,10 @@ export x = 1
 		"  field title",
 		"type Links",
 		"enum Kind",
+		"  value *Base",
 		"  value A",
 		"  value B",
+		"  value **{ C: 9 }",
 		"func greet",
 		"const Max",
 		// (the parser declares an exported value a const in its prelude)
