@@ -415,6 +415,24 @@ a = 2         // illegal, reassignment
 b.foo = "baz" // legal
 ```
 
+In a module, `export const NAME = value` declares the constant and exports it:
+the rest of the module uses it as any other, and who imports the module reads
+it, but may not assign to it.
+
+```gad ignore
+// mask.gad
+export const mask = "###-##"
+
+export size() => len(mask)
+```
+
+```gad ignore
+m := import("./mask.gad")
+
+println(m.mask, m.size()) // ###-## 6
+m.mask = "#"              // error: a constant of the module
+```
+
 `iota` is supported as well.
 
 ```gad

@@ -5698,18 +5698,23 @@ func (p *Parser) ParseExportStmt() (stmt *node.ExportStmt) {
 		}
 		return
 	case token.Const:
-		// export const NAME [= value] — a read-only module constant. The value is
-		// optional (a documentation stub may omit it); when present it initializes
-		// the exported binding.
+		// export const NAME [= value] — like `const NAME = value; export NAME`,
+		// read-only through the module too. The value is optional (a documentation
+		// stub may omit it): without one, NAME is exported as it is.
 		p.Expect(token.Const)
 		stmt.Const = true
-		stmt.KeyExpr = p.ParseIdent()
+		name := p.ParseIdent()
+		stmt.KeyExpr = name
 		if p.Failed() {
 			return
 		}
 		if p.Token.Token == token.Assign {
 			p.Next()
-			stmt.ValueExpr = p.ParseExpr()
+			rhs := p.ParseExpr()
+			if p.Failed() {
+				return
+			}
+			p.declExport(stmt, name, p.newConstDecl(name, rhs))
 		}
 		return
 	case token.Enum:

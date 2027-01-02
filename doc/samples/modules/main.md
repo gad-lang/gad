@@ -75,6 +75,21 @@ pt := import("./exports.gad"; lang="pt")
 = ["pt", "Olá, Gad!"]
 ```
 
+## Exported constants
+
+`export const NAME = value` is a constant on both sides: the module uses it as
+any other of its consts (`fits` reads `mask`), and an importer reads it but may
+not assign to it.
+
+```gad
+codes := import("./exports.gad")
+assign := func() {
+    try { codes.mask = "#"; return "assigned" } catch e { return e.message }
+}
+[codes.mask, codes.digits, codes.fits("123-45"), assign(), codes.mask]
+= ["###-##", 5, true, "cannot assign to constant mask (use .@consts)", "###-##"]
+```
+
 ## Exported properties
 
 Member access on a module that exports a property delegates to its
@@ -191,6 +206,15 @@ example import_params {
     pt := import("./exports.gad"; lang="pt")
     [pt.language, pt.greet("Gad")]
     = ["pt", "Olá, Gad!"]
+}
+
+example import_const {
+    codes := import("./exports.gad")
+    assign := func() {
+        try { codes.mask = "#"; return "assigned" } catch e { return e.message }
+    }
+    [codes.mask, codes.digits, codes.fits("123-45"), assign(), codes.mask]
+    = ["###-##", 5, true, "cannot assign to constant mask (use .@consts)", "###-##"]
 }
 
 example import_props {

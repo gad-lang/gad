@@ -12,7 +12,13 @@ rest of the module, and exports only that name.
     export type Name { … }         // a marker/static type
     export type Name <A|B>          // a type union (a const)
     export func name(…) { … }       // a function (also `export name(…) { … }`)
-    export NAME = EXPR              // a read-only value (a const)
+    export NAME = EXPR              // a value (a const of the module)
+    export const NAME = EXPR        // a constant, read-only for the importers too
+
+Both of the last two bind a const of the module: the rest of it reads the name,
+even before its line, and may not assign to it. They differ for who imports it:
+`m.NAME = v` replaces what the module holds under an `export NAME` (the
+module's own const stays as it was), and is an error for an `export const`.
 
 Properties are exported with `export prop`:
 
@@ -54,6 +60,17 @@ export func scale(p, n Number) {
 
 /// The origin point.
 export origin = Point()
+
+// --- Constants -------------------------------------------------------------
+
+/// The mask of a code: a `#` is a digit.
+export const mask = "###-##"
+
+/// How many digits a code has: a constant made of another.
+export const digits = len([c for c in mask if c == '#'])
+
+/// Say whether code is as long as the mask.
+export fits(code str) => len(code) == len(mask)
 
 // --- A parameterised greeting ----------------------------------------------
 

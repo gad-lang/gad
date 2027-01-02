@@ -1534,6 +1534,14 @@ func unionTypeSuffix(u *TypeUnionExpr) string {
 	return "<" + strings.Join(parts, "|") + ">"
 }
 
+// constKeyword is the `const ` of an `export const`; of another, "".
+func (s *ExportStmt) constKeyword() string {
+	if s.Const {
+		return "const "
+	}
+	return ""
+}
+
 func (s *ExportStmt) String() string {
 	// export prop name = init (Prelude var + synthesized getter/setter).
 	if _, isProp := s.ValueExpr.(*PropExpr); isProp {
@@ -1560,13 +1568,10 @@ func (s *ExportStmt) String() string {
 			if u, ok := val.(*TypeUnionExpr); ok {
 				return "export type " + name.String() + " " + unionTypeSuffix(u)
 			}
-			return "export " + name.String() + " = " + val.String()
+			return "export " + s.constKeyword() + name.String() + " = " + val.String()
 		}
 	}
-	str := "export "
-	if s.Const {
-		str += "const "
-	}
+	str := "export " + s.constKeyword()
 	if s.KeyExpr != nil {
 		str += s.KeyExpr.String()
 		if s.ValueExpr != nil {
@@ -1667,16 +1672,14 @@ func (s *ExportStmt) WriteCode(ctx *CodeWriteContext) {
 				ctx.WriteString(" " + unionTypeSuffix(u))
 				return
 			}
+			ctx.WriteString(s.constKeyword())
 			name.WriteCode(ctx)
 			ctx.WriteString(" = ")
 			val.WriteCode(ctx)
 			return
 		}
 	}
-	ctx.WriteString("export ")
-	if s.Const {
-		ctx.WriteString("const ")
-	}
+	ctx.WriteString("export " + s.constKeyword())
 	if s.KeyExpr != nil {
 		s.KeyExpr.WriteCode(ctx)
 
